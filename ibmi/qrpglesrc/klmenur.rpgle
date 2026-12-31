@@ -26,9 +26,10 @@ dcl-ds ind len(99) qualified;
   change    ind pos(9);
   cancel    ind pos(12);
   badChoice ind pos(40);
-  may       ind pos(51) dim(19);      // choices 1 to 15, then 20 to 23
+  may       ind pos(51) dim(19);      // in the order of numbers, below
   unread    ind pos(71);              // there are notes for you
   others    ind pos(70);              // there are other companies to go to
+  heading   ind pos(72) dim(6);       // a system with something in it
 end-ds;
 
 dcl-ds result  likeds(result_t);
@@ -38,6 +39,8 @@ dcl-s count  int(10);
 dcl-s i      int(10);
 dcl-s number int(10);
 dcl-s place  int(10);
+dcl-s system int(10);
+dcl-s numbers int(10) dim(19);        // the first digit is the system
 dcl-s unread int(10);
 
 dcl-pr customers extpgm('KLCUSTR') end-pr;
@@ -61,6 +64,13 @@ dcl-pr settings  extpgm('KLSETR') end-pr;
 dcl-pr tokens    extpgm('KLTOKR') end-pr;
 dcl-pr inbox     extpgm('KLINBR') end-pr;
 
+numbers = %list(11: 12:                             // Sales
+                21: 22:                             // Purchasing
+                31: 32: 33:                         // Inventory
+                41:                                 // Manufacturing
+                51: 52: 53: 54: 55: 56: 57:         // Accounting
+                61: 62: 63: 64);                    // Settings
+
 // The very first person to open Keel is its administrator
 result = user_first();
 if result.ok;
@@ -72,25 +82,33 @@ endif;
 
 dow *on;
   // Looked up each time, as an administrator may change what you may do
-  ind.may(1) = user_can('customers.see');
-  ind.may(2) = user_can('accounts.see');
-  ind.may(3) = user_can('entries.see');
+  ind.may(1) = user_can('orders.see');
+  ind.may(2) = user_can('customers.see');
+  ind.may(3) = user_can('pos.see');
+  ind.may(4) = user_can('vendors.see');
   ind.may(5) = user_can('items.see');
-  ind.may(6) = user_can('orders.see');
-  ind.may(7) = user_can('shipments.see');
-  ind.may(8) = user_can('invoices.see');
-  ind.may(9) = user_can('work.see');
-  ind.may(11) = user_can('vendors.see');
-  ind.may(12) = user_can('pos.see');
-  ind.may(13) = user_can('receipts.see');
-  ind.may(14) = user_can('bills.see');
-  ind.may(4) = ind.may(2) and user_can('money.books');
-  ind.may(10) = ind.may(8) and user_can('money.credit');
-  ind.may(15) = ind.may(14) and user_can('money.cost');
-  ind.may(16) = user_can('admin');
-  ind.may(17) = ind.may(16);
-  ind.may(18) = user_can('settings.see');
-  ind.may(19) = ind.may(16);
+  ind.may(6) = user_can('shipments.see');
+  ind.may(7) = user_can('receipts.see');
+  ind.may(8) = user_can('work.see');
+  ind.may(9) = user_can('invoices.see');
+  ind.may(10) = user_can('bills.see');
+  ind.may(11) = user_can('entries.see');
+  ind.may(12) = user_can('accounts.see');
+  ind.may(13) = ind.may(9) and user_can('money.credit');
+  ind.may(14) = ind.may(10) and user_can('money.cost');
+  ind.may(15) = ind.may(12) and user_can('money.books');
+  ind.may(16) = user_can('settings.see');
+  ind.may(17) = user_can('admin');
+  ind.may(18) = ind.may(17);
+  ind.may(19) = ind.may(17);
+  // A system with nothing in it for you has no heading
+  ind.heading = *off;
+  for i = 1 to %elem(numbers);
+    if ind.may(i);
+      system = %div(numbers(i): 10);
+      ind.heading(system) = *on;
+    endif;
+  endfor;
   unread = note_unread();
   ind.unread = (unread > 0);
   MNOTES = 'Notes for you';
@@ -136,18 +154,13 @@ dow *on;
   if %check('0123456789': %trim(CHOICE)) = 0;
     number = %int(%trim(CHOICE));
   endif;
-  place = 0;
-  if number >= 1 and number <= 15;
-    place = number;
-  elseif number >= 20 and number <= 23;
-    place = number - 4;
-  endif;
+  place = %lookup(number: numbers);
   result = user_may('');
   if not result.ok;
     MMSG = result.message;
     ind.badChoice = *on;
     iter;
-  elseif number = 24;
+  elseif number = 90;
     CHOICE = '';
     inbox();
     iter;
@@ -159,42 +172,42 @@ dow *on;
 
   CHOICE = '';
   select;
-    when number = 1;
-      customers();
-    when number = 2;
-      accounts();
-    when number = 3;
-      entries();
-    when number = 4;
-      balances();
-    when number = 5;
-      items();
-    when number = 6;
-      orders();
-    when number = 7;
-      shipments();
-    when number = 8;
-      invoices();
-    when number = 9;
-      workOrders();
-    when number = 10;
-      whoOwes();
     when number = 11;
-      vendors();
+      orders();
     when number = 12;
-      purchases();
-    when number = 13;
-      receipts();
-    when number = 14;
-      bills();
-    when number = 15;
-      weOwe();
-    when number = 20;
-      users();
+      customers();
     when number = 21;
-      roles();
+      purchases();
     when number = 22;
+      vendors();
+    when number = 31;
+      items();
+    when number = 32;
+      shipments();
+    when number = 33;
+      receipts();
+    when number = 41;
+      workOrders();
+    when number = 51;
+      invoices();
+    when number = 52;
+      bills();
+    when number = 53;
+      entries();
+    when number = 54;
+      accounts();
+    when number = 55;
+      whoOwes();
+    when number = 56;
+      weOwe();
+    when number = 57;
+      balances();
+    when number = 61;
       settings();
+    when number = 62;
+      users();
+    when number = 63;
+      roles();
     other;
       tokens();
   endsl;

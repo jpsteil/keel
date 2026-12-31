@@ -11,29 +11,41 @@
      A                                      COLOR(WHT)
      A            MUSER         30A  O  1 49
      A            MCOMP         40A  O  2  3COLOR(WHT)
-     A                                  4  3'Select one of the following:'
+     A                                  3  3'Select one of the following:'
      A                                      COLOR(BLU)
-     A  51                              6  6'1. Customers'
-     A  52                              8  6'2. Accounts'
-     A  53                              9  6'3. Journal entries'
-     A  54                             10  6'4. Trial balance'
-     A  55                             12  6'5. Items and stock'
-     A  56                             13  6'6. Sales orders'
-     A  57                             14  6'7. Shipments'
-     A  58                             15  6'8. Invoices'
-     A  59                             16  6'9. Work orders'
-     A  60                             17  5'10. Who owes what'
-     A  61                             12 42'11. Vendors'
-     A  62                             13 42'12. Purchase orders'
-     A  63                             14 42'13. Receipts'
-     A  64                             15 42'14. Bills'
-     A  65                             16 42'15. What we owe'
-     A  66                             19  5'20. Keel users'
-     A  67                             19 24'21. Roles'
-     A  68                             19 42'22. Company settings'
-     A  69                             20  5'23. Tokens for programs'
-     A                                 20 42'24.'
-     A            MNOTES        30A  O 20 46
+     A  72                              5  3'Sales'
+     A                                      COLOR(WHT)
+     A  51                              6  5'11. Sales orders'
+     A  52                              7  5'12. Customers'
+     A  73                              9  3'Purchasing'
+     A                                      COLOR(WHT)
+     A  53                             10  5'21. Purchase orders'
+     A  54                             11  5'22. Vendors'
+     A  74                             13  3'Inventory'
+     A                                      COLOR(WHT)
+     A  55                             14  5'31. Items and stock'
+     A  56                             15  5'32. Shipments'
+     A  57                             16  5'33. Receipts'
+     A  75                             18  3'Manufacturing'
+     A                                      COLOR(WHT)
+     A  58                             19  5'41. Work orders'
+     A  76                              5 42'Accounting'
+     A                                      COLOR(WHT)
+     A  59                              6 44'51. Invoices'
+     A  60                              7 44'52. Bills'
+     A  61                              8 44'53. Journal entries'
+     A  62                              9 44'54. Accounts'
+     A  63                             10 44'55. Who owes what'
+     A  64                             11 44'56. What we owe'
+     A  65                             12 44'57. Trial balance'
+     A  77                             14 42'Settings'
+     A                                      COLOR(WHT)
+     A  66                             15 44'61. Company settings'
+     A  67                             16 44'62. Keel users'
+     A  68                             17 44'63. Roles'
+     A  69                             18 44'64. Tokens for programs'
+     A                                 20 44'90.'
+     A            MNOTES        30A  O 20 48
      A  71                                  COLOR(WHT)
      A                                 21  3'Selection . .'
      A            CHOICE         2A  B 21 18DSPATR(UL)

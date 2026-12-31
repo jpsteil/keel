@@ -82,7 +82,7 @@ Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts
 
 Click your name and choose Theme for other colours: Keel's own, or the ones Halyard has. The choice is kept in the browser. The colours are in `web/public/themes.css`.
 
-The page opens on its apps: Sales, Purchasing, Inventory, Manufacturing, Accounting and Settings. Each has its menus along the top. All lists work the same way, and so do all forms:
+The page opens on its apps: Sales, Purchasing, Inventory, Manufacturing, Accounting and Settings. Each has its menus along the top. The 5250 menu has the same groups on one screen, and the first digit of a choice is its group: 11 is Sales orders, 21 is Purchase orders. All lists work the same way, and so do all forms:
 
 - Type in the search box to search one field. The right arrow on a customer or vendor shows the ones that match. The arrow at its end has filters, groups inside groups, custom filters, and searches to save, one of which can open by itself. Saved searches are yours alone, in the company where you saved them. Searches are done by Db2 over everything, and are in the page's address, so they can be bookmarked.
 - Click a heading to sort. Tick rows to archive or export them.
