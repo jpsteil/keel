@@ -177,9 +177,13 @@ route('GET', '/tokens', 'Your tokens for programs', { needs: ANYONE, browser: tr
      FROM KLSESS S JOIN KLCOMP C ON C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y')
     WHERE S.USERID = ? AND S.KIND = 'T' ORDER BY S.ID`, [user.id]));
 
-route('POST', '/tokens', 'Make a token for a program, for the company you are in. It is shown once, and lasts 180 days', {
-  needs: 'tokens.make', browser: true, body: { name: text(40, { required: true }) }, made: true,
-}, async ({ user, body }) => ({ token: await auth.startSession(user.id, 'T', body.name, '180 DAYS', user.company.id) }));
+route('POST', '/tokens', 'Make a token for a program, for one company. It is shown once, and lasts 180 days', {
+  needs: 'tokens.make', browser: true, body: { name: text(40, { required: true }), company: number(9, 0, { about: 'Its id, from /session. The one you are in if left out' }) }, made: true,
+}, async ({ user, body }) => {
+  const company = body.company || user.company.id;
+  if (company !== user.company.id) await auth.mustMakeTokens(user, company);
+  return { token: await auth.startSession(user.id, 'T', body.name, '180 DAYS', company) };
+});
 
 route('DELETE', '/tokens/:id', 'Take back a token', { needs: ANYONE, browser: true }, async ({ user, params }) => {
   const gone = await db.change(

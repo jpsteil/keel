@@ -150,6 +150,14 @@ async function enter(user, companyId) {
   await db.change(`UPDATE KLSESS SET COMPID = ${Number(companyId)} WHERE ID = ? AND KIND = 'S'`, [user.session]);
 }
 
+// For a token to a company they aren't in now: their rights there count
+async function mustMakeTokens(user, companyId) {
+  const [there] = (await companiesOf(user.id)).some((c) => c.id === companyId)
+    ? await db.query('SELECT LIBRARY FROM KLCOMP WHERE ID = ?', [companyId]) : [];
+  const may = there && await db.within(there.library, () => db.query("SELECT CODE FROM KLMAY WHERE USERID = ? AND CODE = 'tokens.make'", [user.id]));
+  if (!may || !may.length) throw new Problem(403, 'Your roles don\'t let you make a token in that company.', 'company');
+}
+
 const signOut = (user) => db.change('DELETE FROM KLSESS WHERE ID = ?', [user.session]);
 
-module.exports = { SESSION_HOURS, signIn, setPassword, whoIs, companiesOf, enter, signOut, startSession };
+module.exports = { SESSION_HOURS, signIn, setPassword, whoIs, companiesOf, enter, mustMakeTokens, signOut, startSession };

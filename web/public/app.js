@@ -888,20 +888,27 @@ pages.settings = async () => {
   })));
 };
 
+// The button to make a token of your own, for any company you may go into
+const tokenMaker = (main) => can('tokens.make') && act('Make a token', () => dialog('Make a token', {
+  about: `A program that has it can do whatever you can${me.companies.length > 1 ? ' in that company, and in no other' : ' in Keel'}, for 180 days.`,
+  fields: [{ name: 'name', label: 'What it is for', max: 40 },
+    ...(me.companies.length > 1 ? [{ name: 'company', label: 'Company', type: 'choice', options: Object.fromEntries(me.companies.map((c) => [c.id, c.name])), value: String(me.company.id) }] : [])],
+  button: 'Make it',
+  save: async (v) => {
+    const { token } = await post('/tokens', v);
+    const company = me.companies.length > 1 && me.companies.find((c) => String(c.id) === v.company).name;
+    await render();
+    root.querySelector('main').append(h('div', { class: 'card' }, h('h2', {}, `Token for ${v.name}${company ? `, in ${company}` : ''}`), h('p', {}, 'Copy it now. It isn\'t shown again.'), h('p', { class: 'secret' }, token)));
+  },
+}), main);
+
 // Your account
 pages.account = async () => {
   const tokens = await get('/tokens');
   show(me.name, null,
     facts(['User name', me.username], [me.companies.length > 1 ? 'Roles in this company' : 'Roles', me.roles.join(', ') || 'None yet']),
     h('p', { class: 'muted' }, 'To change your web password, ask an administrator for a code, then use it on the sign-in page.'),
-    h('div', { class: 'head' }, h('h2', {}, 'Tokens for programs'), can('tokens.make') && act('Make a token', () => dialog('Make a token', {
-      about: `A program that has it can do whatever you can in ${me.companies.length > 1 ? 'this company' : 'Keel'}, for 180 days.`, fields: [{ name: 'name', label: 'What it is for', max: 40 }], button: 'Make it',
-      save: async (v) => {
-        const { token } = await post('/tokens', v);
-        await render();
-        root.querySelector('main').append(h('div', { class: 'card' }, h('h2', {}, `Token for ${v.name}`), h('p', {}, 'Copy it now. It isn\'t shown again.'), h('p', { class: 'secret' }, token)));
-      },
-    }))),
+    h('div', { class: 'head' }, h('h2', {}, 'Tokens for programs'), tokenMaker()),
     table(tokens, [['For', 'name', 'wide'], ...(me.companies.length > 1 ? [['Company', 'company', 'wide']] : []), ['Made', 'created'], ['Works until', 'expires'], ['', (t) => h('button', {
       onclick: async () => { try { await call('DELETE', `/tokens/${t.id}`); say(`The token for ${t.name} no longer works.`); render(); } catch (error) { oops(error); } },
     }, 'Take back')]], { empty: 'You have none.' }),
@@ -911,8 +918,8 @@ pages.account = async () => {
 // Everyone's tokens
 pages['all-tokens'] = async () => {
   const tokens = await get('/tokens/all');
-  show('Tokens for programs', null,
-    h('p', { class: 'muted' }, `Who has let a program or AI tool into ${me.company.main ? 'Keel' : 'this company'}. Each can do what its user can. People make their own: click your name to make one.`),
+  show('Tokens for programs', tokenMaker(true),
+    h('p', { class: 'muted' }, `Who has let a program or AI tool into ${me.company.main ? 'Keel' : 'this company'}. Each can do what its user can. A token you make here is your own.`),
     table(tokens, [['User', 'username'], ['For', 'name', 'wide'], ['Company', 'company', 'wide'], ['Made', 'created'], ['Works until', 'expires'],
       ['', (t) => act('Take back', () => ask(`Take back ${t.username}'s token?`, `${t.name}: it stops working at once, and can't be brought back.`, 'Take it back', `/tokens/${t.id}/end`,
         () => { say(`${t.username}'s token for ${t.name} no longer works.`); render(); }))]], { empty: 'Nobody has a token.' }));

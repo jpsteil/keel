@@ -408,6 +408,14 @@ async function companies(admin, day) {
     const [{ id: signedIn }] = await db.query("SELECT ID FROM KLSESS WHERE USERID = ? AND KIND = 'S' ORDER BY ID DESC", [both.id]);
     ok('a sign-in isn\'t a token', (await call(admin.auth, 'POST', `/api/tokens/${Number(signedIn)}/end`)).status === 422);
 
+    // Made for another company than the one they are in
+    ok('no token for a company without a role', (await call(outsider.auth, 'POST', '/api/tokens', { name: 'no', company: there })).status === 403);
+    const maker = await newUser('User');
+    await giveRole(maker, 'Warehouse');
+    ok('nor without the right there', (await call(maker.auth, 'POST', '/api/tokens', { name: 'no', company: there })).status === 403);
+    const far = await call(admin.auth, 'POST', '/api/tokens', { name: 'far', company: there });
+    ok('token for another company', far.status === 201 && (await names(bearer(far.body.token))) === 1 && (await session(admin)).company.id === here, far.status);
+
     // Many at once, in both
     const mixed = await Promise.all(Array.from({ length: 24 }, (_, i) => call(i % 2 ? both.auth : admin.auth, 'GET', '/api/settings').then((r) => r.body.library === (i % 2 ? lib : db.LIBRARY))));
     ok('at the same time', mixed.every(Boolean), mixed);

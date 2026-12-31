@@ -80,7 +80,7 @@ Administrators can see who has a token, and take one back, on the web page and o
 
 ## MCP, for AI tools
 
-The same server answers at http://127.0.0.1:8410/mcp, through the same tunnel. Make a token on the web page (click your name), then for Claude Code:
+The same server answers at http://127.0.0.1:8410/mcp, through the same tunnel. Make a token on the web page (click your name, or Tokens in the menu) and choose its company, then for Claude Code:
 
     claude mcp add --transport http --scope user keel http://127.0.0.1:8410/mcp --header "Authorization: Bearer YOUR_TOKEN"
 
