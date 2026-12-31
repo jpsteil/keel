@@ -92,6 +92,7 @@ dcl-proc writeInvoice;
   dcl-ds entry  likeds(entry_t);
   dcl-ds lines  likeds(line_t) dim(40);
   dcl-s rate  packed(5: 3);
+  dcl-s shipdate date(*iso);
   dcl-s count int(10) inz(0);
 
   exec sql select o.custid, o.taxrate, s.freight, s.orderid,
@@ -100,8 +101,10 @@ dcl-proc writeInvoice;
                               join keel.klordln l
                                 on l.orderid = sl.orderid
                                and l.lineno = sl.lineno
-                             where sl.shipid = s.id), 0)
-             into :rec.custid, :rate, :rec.freight, :rec.orderid, :rec.goods
+                             where sl.shipid = s.id), 0),
+                  s.shipdate
+             into :rec.custid, :rate, :rec.freight, :rec.orderid,
+                  :rec.goods, :shipdate
              from keel.klship s
              join keel.klorder o on o.id = s.orderid
             where s.id = :rec.shipid;
@@ -109,6 +112,9 @@ dcl-proc writeInvoice;
     return problem('': 'There is no shipment ' + %char(rec.shipid) + '.');
   elseif sqlcode < 0;
     return sqlProblem('read the shipment');
+  elseif rec.invdate < shipdate;
+    return problem('invdate': 'It shipped on ' + %char(shipdate: *iso)
+                            + ', so it can''t be invoiced before that.');
   endif;
   eval(h) rec.tax = rec.goods * rate / 100;
   rec.total = rec.goods + rec.freight + rec.tax;

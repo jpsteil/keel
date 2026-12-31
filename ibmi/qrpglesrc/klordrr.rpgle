@@ -464,6 +464,7 @@ dcl-proc loadLines;
       LPRICE = lines(lrrn).price;
     endif;
     LWAS = LSKU;
+    LWASPR = LPRICE;
     write LNSFL;
   endfor;
   ind.lineDsp = (rows > 0);
@@ -472,8 +473,8 @@ dcl-proc loadLines;
 end-proc;
 
 // ---------------------------------------------------------------
-// Take the rows typed in, leaving out empty ones.  A new item with no
-// price typed gets its usual price
+// Take the rows typed in, leaving out empty ones.  A new or changed item
+// gets its usual price, unless a price was typed too
 // ---------------------------------------------------------------
 dcl-proc readLines;
   dcl-ds item  likeds(item_t);
@@ -491,7 +492,7 @@ dcl-proc readLines;
     lines(lineCount).sku = %trim(LSKU);
     lines(lineCount).qty = LQTY;
     lines(lineCount).price = LPRICE;
-    if LSKU <> LWAS and LPRICE = 0 and LSKU <> '';
+    if LSKU <> LWAS and LPRICE = LWASPR and LSKU <> '';
       found = item_find(%trim(LSKU): item);
       if found.ok and item.price <= 9999999.99;
         lines(lineCount).price = item.price;
@@ -522,6 +523,7 @@ dcl-proc showLines;
       LPRICE = 0;
     endif;
     LWAS = LSKU;
+    LWASPR = LPRICE;
     ind.badSku = (lrrn = badRow and LNAME = '');
     ind.badQty = (lrrn = badRow and LNAME <> '');
     ind.toSku = ind.badSku;
@@ -559,6 +561,7 @@ dcl-proc promptField;
       LSKU = code;
       LPRICE = 0;
       LWAS = '';
+      LWASPR = 0;
       update LNSFL;
     endif;
   endif;

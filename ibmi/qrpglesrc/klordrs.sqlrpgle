@@ -283,10 +283,14 @@ dcl-proc creditStatus;
   if sqlcode < 0;
     return sqlProblem('add up the invoices');
   endif;
-  exec sql select coalesce(sum(
-                    (case when o.status = 'S' then l.shipped else l.qty end
-                     - coalesce(b.billed, 0))
-                    * l.price * (1 + o.taxrate / 100)), 0)
+  // The casts keep the sum from growing past 31 digits
+  exec sql select dec(round(coalesce(sum(
+                    dec(round(dec(case when o.status = 'S' then l.shipped
+                                       else l.qty end
+                                  - coalesce(b.billed, 0), 13, 3)
+                              * l.price, 2), 13, 2)
+                    * (dec(100, 3, 0) + o.taxrate)), 0)
+                  / dec(100, 3, 0), 2), 15, 2)
              into :onOrder
              from keel.klorder o
              join keel.klordln l on l.orderid = o.id

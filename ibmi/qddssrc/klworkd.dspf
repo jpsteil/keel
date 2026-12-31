@@ -30,8 +30,8 @@
      A            CTITLE        30A  O  1 28COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'4=Cancel   5=Display   6=Issue parts-
-     A                                         7=Finish'
+     A                                  4  5'4=Cancel   5=Display   6=Issue par-
+     A                                      ts   7=Finish'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)
@@ -46,8 +46,8 @@
      A                                  6 63'Status'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F6=Add   F7=Unfinished or -
-     A                                      all   F12=Cancel'
+     A                                 22  3'F3=Exit   F6=Add   F7=Unfinished o-
+     A                                      r all   F12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)

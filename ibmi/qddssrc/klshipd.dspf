@@ -44,8 +44,8 @@
      A                                  6 69'Invoice'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F7=To invoice or all   F12-
-     A                                      =Cancel'
+     A                                 22  3'F3=Exit   F7=To invoice or all   F-
+     A                                      12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)

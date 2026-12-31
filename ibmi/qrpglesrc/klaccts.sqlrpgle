@@ -252,6 +252,10 @@ dcl-proc acct_reverse export;
   elseif old.reverses > 0;
     return problem('': 'This entry is itself a reversal. '
                      + 'Post a new entry instead.');
+  elseif old.source <> 'MANUAL';
+    // Or the stock and the invoices would no longer match the accounts
+    return problem('': 'This came from stock or an invoice, so it can''t '
+                     + 'be reversed here.');
   elseif entrydate < old.entrydate;
     return problem('entrydate': 'The date can''t be before '
                               + 'the entry''s own date.');

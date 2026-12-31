@@ -297,7 +297,9 @@ dcl-proc item_move export;
   endif;
 
   if qty < 0;
-    if onhand + qty < 0;
+    if onhand = 0;
+      return problem('qty': 'There is no ' + sku + ' in stock.');
+    elseif onhand + qty < 0;
       return problem('qty': 'There are only ' + %char(onhand) + ' of '
                           + sku + ' in stock.');
     elseif onhand + qty = 0;

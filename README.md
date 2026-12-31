@@ -1,6 +1,6 @@
 # Keel
 
-A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. Users, customers and accounting are built and tested. The rest is written and its source compiles, but it hasn't been built or run yet.
+A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. All of these are built and work on 5250 screens.
 
 The rules for each part are in an RPG service program on IBM i, with no screens in it. Everything else calls it:
 
@@ -15,7 +15,7 @@ Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu b
 
 ## Accounting
 
-Service program KLACCTS holds the rules for accounts, journal entries and balances. An entry must balance, is saved with its lines or not at all, and can't be changed once posted, only reversed. The 5250 screens are KLACCTR (accounts), KLJRNLR (journal entries, F4 lists accounts) and KLTRBALR (trial balance).
+Service program KLACCTS holds the rules for accounts, journal entries and balances. An entry must balance, is saved with its lines or not at all, and can't be changed once posted, only reversed. Entries that came from stock or invoices can't be reversed there. The 5250 screens are KLACCTR (accounts), KLJRNLR (journal entries, F4 lists accounts) and KLTRBALR (trial balance).
 
 ## Items, orders, invoices and work orders
 
@@ -52,7 +52,7 @@ To use it from Claude Code, while Keel is running:
 
     claude mcp add --transport http --scope user keel http://127.0.0.1:8410/mcp
 
-On a 5250 screen: `CALL KEEL/KLMENUR`
+On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
 
 ## Source
 

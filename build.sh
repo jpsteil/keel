@@ -105,5 +105,7 @@ program KLAGER   'Keel: who owes what program'
 program KLWORKR  'Keel: work order screens program'
 program KLMENUR  'Keel: main menu program'
 
+wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM($lib/KLMENUR) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) REPLACE(*YES) TEXT('Keel: open the main menu')"
+
 rm -f "$log"
 echo "Done."
