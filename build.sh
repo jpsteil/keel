@@ -3,7 +3,8 @@
 # KEEL_LIB says otherwise, here or in a file keel.env next to this one.
 #   sh build.sh            everything
 #   sh build.sh KLITEMS KLITEMD KLITEMR    only these
-# Tables are made only when they aren't there, and never changed or deleted.
+# Tables are made only when they aren't there. klrole, klarch, klset and klcred
+# also add columns to older tables, once. Nothing is ever deleted.
 # It stops at the first failure and shows the end of the log.
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -56,12 +57,13 @@ service() {
   system "ADDBNDDIRE BNDDIR($lib/KEEL) OBJ(($lib/$1 *SRVPGM))" > /dev/null 2>&1
 }
 
-# procedures FILE: run sql/FILE.sql each time, as it only replaces procedures.
+# procedures FILE: run sql/FILE.sql each time, as it only puts in place what
+# belongs there: procedures, views and the list of rights.
 # &LIB in it stands for the library
 procedures() {
   wanted "$1" || return 0
   sed "s/&LIB/$lib/g" "$here/sql/$1.sql" > "$here/procedures.sql"
-  run "procedures of $1" "RUNSQLSTM SRCSTMF('$here/procedures.sql') COMMIT(*NONE) NAMING(*SQL)"
+  run "$1" "RUNSQLSTM SRCSTMF('$here/procedures.sql') COMMIT(*NONE) NAMING(*SQL)"
   rm -f "$here/procedures.sql"
 }
 
@@ -84,18 +86,25 @@ tables klorder  KLSHIPLN
 tables klinv    KLPAY
 tables klwork   KLWORKPT
 tables klpur    KLVPAY
+tables klrole   KLFIRST
+tables klarch   KLORDERX1
+tables klset    KLSETACX1
+tables klcred   KLCREDX1
+procedures klrights
 
 service KLUSERS *NONE 'Keel: users'
-service KLCUSTS *NONE 'Keel: customers' "KLUSERS"
-service KLACCTS *CHG  'Keel: accounting' "KLUSERS"
-service KLITEMS *CHG  'Keel: items and stock' "KLUSERS KLACCTS"
-service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUSERS KLACCTS KLITEMS"
-service KLINVS  *CHG  'Keel: invoices and payments' "KLUSERS KLACCTS"
-service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITEMS"
-service KLVENDS *NONE 'Keel: vendors' "KLUSERS"
-service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS"
-service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS"
-service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS" KEELAPI
+service KLARCHS *NONE 'Keel: archiving' "KLUSERS"
+service KLSETS  *NONE 'Keel: company settings' "KLUSERS"
+service KLCUSTS *NONE 'Keel: customers' "KLUSERS KLARCHS KLSETS"
+service KLACCTS *CHG  'Keel: accounting' "KLUSERS KLARCHS"
+service KLITEMS *CHG  'Keel: items and stock' "KLUSERS KLACCTS KLARCHS KLSETS"
+service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUSERS KLACCTS KLITEMS KLSETS"
+service KLINVS  *CHG  'Keel: invoices and payments' "KLUSERS KLACCTS KLITEMS KLSETS"
+service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITEMS KLSETS"
+service KLVENDS *NONE 'Keel: vendors' "KLUSERS KLARCHS"
+service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS KLSETS"
+service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS KLSETS"
+service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS KLARCHS KLSETS" KEELAPI
 procedures klapi
 procedures klcust_save
 
@@ -117,6 +126,8 @@ screen KLPURD   'Keel: purchase order screens'
 screen KLRCPTD  'Keel: receipt screens'
 screen KLBILLD  'Keel: vendor bill screens'
 screen KLOWED   'Keel: what we owe screen'
+screen KLROLED  'Keel: role screens'
+screen KLSETD   'Keel: company settings screen'
 screen KLMENUD  'Keel: main menu'
 
 program KLUSERR  'Keel: user screens program'
@@ -137,6 +148,9 @@ program KLPURR   'Keel: purchase order screens program'
 program KLRCPTR  'Keel: receipt screens program'
 program KLBILLR  'Keel: vendor bill screens program'
 program KLOWER   'Keel: what we owe program'
+program KLROLER  'Keel: role screens program'
+program KLSETR   'Keel: company settings program'
+program KLPKLR   'Keel: print a picking list'
 program KLMENUR  'Keel: main menu program'
 
 # PRDLIB puts the library in the library list while Keel is open

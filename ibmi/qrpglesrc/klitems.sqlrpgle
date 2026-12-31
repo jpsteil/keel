@@ -4,6 +4,8 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
 
@@ -11,6 +13,9 @@ dcl-ds rec likeds(item_t);
 dcl-ds mov likeds(move_t);
 dcl-s wanted   varchar(40);
 dcl-s wantOnly char(1);
+dcl-s seePrice ind;
+dcl-s seeCost  ind;
+dcl-s wantLive char(1);
 
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -22,10 +27,26 @@ dcl-proc item_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('items.see');
+  if result.ok;
+    result = readItem(id: item);
   endif;
+  if result.ok and not user_can('money.price');
+    item.price = 0;
+  endif;
+  if result.ok and not user_can('money.cost');
+    item.value = 0;
+    item.cost = 0;
+  endif;
+  return result;
+end-proc;
+
+// Without the right or the hiding, for use in here
+dcl-proc readItem;
+  dcl-pi *n likeds(result_t);
+    id   int(10) value;
+    item likeds(item_t);
+  end-pi;
 
   clear rec;
   rec.id = id;
@@ -75,8 +96,14 @@ dcl-proc item_save export;
     item likeds(item_t);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s was char(1);
+  dcl-s keep char(1) inz('N');
 
-  result = user_may('C');
+  if item.id = 0;
+    result = user_may('items.add');
+  else;
+    result = user_may('items.change');
+  endif;
   if not result.ok;
     return result;
   endif;
@@ -107,6 +134,23 @@ dcl-proc item_save export;
     return problem('active': 'Active must be Y or N.');
   endif;
 
+  // Making one inactive is archiving it, which is a right of its own
+  if rec.id <> 0;
+    exec sql select active into :was from klitem where id = :rec.id
+               with nc;
+    if sqlcode = 0 and was <> rec.active;
+      result = arch_check('items': rec.id: (rec.active = 'N'));
+      if not result.ok;
+        return result;
+      endif;
+    endif;
+  endif;
+  // The price stays as it is if they can't see it
+  if not user_can('money.price');
+    keep = 'Y';
+    rec.price = 0;
+  endif;
+
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into klitem
@@ -119,7 +163,9 @@ dcl-proc item_save export;
   else;
     exec sql update klitem
                 set sku = :rec.sku, name = :rec.name, unit = :rec.unit,
-                    itemtype = :rec.type, price = :rec.price,
+                    itemtype = :rec.type,
+                    price = case when :keep = 'Y' then price
+                                 else :rec.price end,
                     reorder = :rec.reorder, active = :rec.active,
                     changedby = :rec.changedby
               where id = :rec.id and changed = :rec.changed;
@@ -147,12 +193,21 @@ dcl-proc item_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
     only   char(1) value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('items.see');
   if not result.ok;
     return result;
+  endif;
+  seePrice = user_can('money.price');
+  seeCost = user_can('money.cost');
+  wantLive = 'Y';
+  if %parms >= 3;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wanted = %upper(%trim(search));
   wantOnly = only;
@@ -165,12 +220,10 @@ dcl-proc item_listOpen export;
            i.changedby, i.changed
       from klitem i
       join klstock s on s.itemid = i.id
-     where (:wanted = '' or locate(:wanted, i.sku) > 0
+     where i.active = :wantLive
+       and (:wanted = '' or locate(:wanted, i.sku) > 0
                          or locate(:wanted, upper(i.name)) > 0)
-       and (:wantOnly = ' '
-         or (:wantOnly = 'A' and i.active = 'Y')
-         or (:wantOnly = 'L' and i.active = 'Y'
-                             and s.onhand <= i.reorder))
+       and (:wantOnly = ' ' or s.onhand <= i.reorder)
      order by i.sku
      for read only
      with nc;
@@ -193,6 +246,13 @@ dcl-proc item_listNext export;
     return *off;
   endif;
   item = rec;
+  if not seePrice;
+    item.price = 0;
+  endif;
+  if not seeCost;
+    item.value = 0;
+    item.cost = 0;
+  endif;
   return *on;
 end-proc;
 
@@ -215,9 +275,14 @@ dcl-proc item_stock export;
   dcl-s value  packed(13: 2) inz(0);
   dcl-s contra int(10);
 
-  result = item_get(id: item);
+  result = user_may('items.stock');
+  if result.ok;
+    result = readItem(id: item);
+  endif;
   if not result.ok;
     return result;
+  elseif unitcost <> 0 and not user_can('money.cost');
+    return problem('unitcost': 'You can''t see costs, so leave this at 0.');
   elseif kind <> 'R' and kind <> 'A';
     return problem('kind': 'The kind must be R or A.');
   elseif unitcost < 0;
@@ -228,10 +293,11 @@ dcl-proc item_stock export;
     return problem('ref': 'Type the reason.');
   endif;
 
-  contra = ACCT_ADJUST;
+  contra = set_acct('ADJUST');
   if kind = 'R';
-    contra = ACCT_UNBILLED;
-  elseif unitcost = 0;
+    contra = set_acct('UNBILLED');
+  endif;
+  if unitcost = 0 and (kind = 'A' or not user_can('money.cost'));
     unitcost = item.cost;
   endif;
   if qty > 0;
@@ -273,7 +339,7 @@ dcl-proc item_move export;
   dcl-s stock  packed(13: 2);
   dcl-s sku    varchar(20);
 
-  result = user_may('C');
+  result = user_may('');
   if not result.ok;
     return result;
   elseif qty = 0;
@@ -322,6 +388,9 @@ dcl-proc item_move export;
         entry.descr = 'Received ' + sku;
       when kind = 'S';
         entry.descr = 'Shipped ' + sku;
+        if qty > 0;
+          entry.descr = 'Returned ' + sku;
+        endif;
       when kind = 'I';
         entry.descr = 'Used ' + sku;
       when kind = 'P';
@@ -332,7 +401,7 @@ dcl-proc item_move export;
     if ref <> '';
       entry.descr += ', ' + ref;
     endif;
-    lines(1).acctno = ACCT_INVENTORY;
+    lines(1).acctno = set_acct('INVENTORY');
     lines(1).amount = value;
     lines(2).acctno = contra;
     lines(2).amount = -value;
@@ -374,16 +443,17 @@ dcl-proc item_moveOpen export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('items.see');
   if not result.ok;
     return result;
   endif;
+  seeCost = user_can('money.cost');
 
   exec sql declare movelist cursor with hold for
     select id, itemid, movedate, kind, qty, value, ref,
            coalesce(entryid, 0), movedby, moved
       from klmove
-     where itemid = :id
+     where itemid = :id and active = 'Y'
      order by movedate desc, id desc
      for read only
      with nc;
@@ -406,6 +476,9 @@ dcl-proc item_moveNext export;
     return *off;
   endif;
   move = mov;
+  if not seeCost;
+    move.value = 0;
+  endif;
   return *on;
 end-proc;
 

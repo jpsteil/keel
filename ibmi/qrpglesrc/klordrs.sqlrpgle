@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLORDR_H
@@ -14,6 +15,8 @@ dcl-ds shp likeds(ship_t);
 dcl-s wanted     varchar(40);
 dcl-s wantStatus char(1);
 dcl-s wantAll    char(1);
+dcl-s seePrice   ind;
+dcl-s wantLive   char(1);
 
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -26,18 +29,38 @@ dcl-proc order_get export;
     count int(10);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s i int(10);
 
   count = 0;
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('orders.see');
+  if result.ok;
+    result = readOrder(id: order: lines: count);
   endif;
+  if result.ok and not user_can('money.price');
+    order.total = 0;
+    for i = 1 to count;
+      lines(i).price = 0;
+    endfor;
+  endif;
+  return result;
+end-proc;
 
+// Without the right or the hiding, for use in here
+dcl-proc readOrder;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    order likeds(order_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
   exec sql select o.id, o.custid, c.name, o.orderdate, o.ponumber,
                   o.status, o.taxrate,
                   coalesce((select sum(dec(round(l.qty * l.price, 2), 13, 2))
                               from klordln l
-                             where l.orderid = o.id), 0),
+                             where l.orderid = o.id and l.active = 'Y'), 0),
                   o.changedby, o.changed
              into :ord
              from klorder o
@@ -53,7 +76,7 @@ dcl-proc order_get export;
   exec sql declare ordlines cursor with hold for
     select l.itemid, i.sku, i.name, l.qty, l.price, l.shipped
       from klordln l join klitem i on i.id = l.itemid
-     where l.orderid = :id
+     where l.orderid = :id and l.active = 'Y'
      order by l.lineno
      for read only
      with nc;
@@ -99,7 +122,11 @@ dcl-proc order_check export;
   dcl-s amount packed(13: 2);
   dcl-s total  packed(15: 2) inz(0);
 
-  first = user_may('C');
+  if order.id = 0;
+    first = user_may('orders.add');
+  else;
+    first = user_may('orders.change');
+  endif;
   if not first.ok;
     return first;
   elseif count < 0 or count > ORDER_MAXLINES;
@@ -205,6 +232,7 @@ dcl-proc writeOrder;
   end-pi;
   dcl-ds result likeds(result_t);
   dcl-s i       int(10);
+  dcl-s last    int(10);
   dcl-s shipped int(10);
 
   result = creditStatus();
@@ -243,7 +271,14 @@ dcl-proc writeOrder;
       return problem('': 'Part of this order has shipped, so it can''t '
                        + 'be changed.');
     endif;
-    exec sql delete from klordln where orderid = :ord.id;
+    // The old lines stay, archived, out of the way of the new numbers
+    exec sql select greatest(coalesce(max(lineno), 0), 40)
+               into :last from klordln
+              where orderid = :ord.id;
+    if sqlcode >= 0;
+      exec sql update klordln set active = 'N', lineno = lineno + :last
+                where orderid = :ord.id and active = 'Y';
+    endif;
     if sqlcode < 0;
       return sqlProblem('replace the lines');
     endif;
@@ -278,7 +313,7 @@ dcl-proc creditStatus;
   if sqlcode < 0;
     return sqlProblem('read the credit limit');
   endif;
-  exec sql select coalesce(sum(total - paid), 0) into :owed
+  exec sql select coalesce(sum(total - paid - credited), 0) into :owed
              from klinv where custid = :ord.custid;
   if sqlcode < 0;
     return sqlProblem('add up the invoices');
@@ -300,7 +335,7 @@ dcl-proc creditStatus;
                          group by sl.orderid, sl.lineno) b
                     on b.orderid = l.orderid and b.lineno = l.lineno
             where o.custid = :ord.custid and o.id <> :ord.id
-              and o.status in ('O', 'S');
+              and l.active = 'Y' and o.status in ('O', 'S');
   if sqlcode < 0;
     return sqlProblem('add up the orders');
   endif;
@@ -321,7 +356,7 @@ dcl-proc order_cancel export;
   dcl-ds result likeds(result_t);
   dcl-s who varchar(30);
 
-  result = user_may('C');
+  result = user_may('orders.cancel');
   if not result.ok;
     return result;
   endif;
@@ -353,7 +388,7 @@ dcl-proc order_release export;
   dcl-ds result likeds(result_t);
   dcl-s who varchar(30);
 
-  result = user_may('A');
+  result = user_may('orders.release');
   if not result.ok;
     return result;
   endif;
@@ -375,12 +410,20 @@ dcl-proc order_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
     status char(1) value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('orders.see');
   if not result.ok;
     return result;
+  endif;
+  seePrice = user_can('money.price');
+  wantLive = 'Y';
+  if %parms >= 3;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wanted = %upper(%trim(search));
   wantStatus = status;
@@ -390,11 +433,12 @@ dcl-proc order_listOpen export;
            o.status, o.taxrate,
            coalesce((select sum(dec(round(l.qty * l.price, 2), 13, 2))
                        from klordln l
-                      where l.orderid = o.id), 0),
+                      where l.orderid = o.id and l.active = 'Y'), 0),
            o.changedby, o.changed
       from klorder o
       join klcust c on c.id = o.custid
-     where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
+     where o.active = :wantLive
+       and (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantStatus = ' ' or o.status = :wantStatus)
      order by o.id desc
      for read only
@@ -418,6 +462,9 @@ dcl-proc order_listNext export;
     return *off;
   endif;
   order = ord;
+  if not seePrice;
+    order.total = 0;
+  endif;
   return *on;
 end-proc;
 
@@ -433,9 +480,11 @@ dcl-proc ship_post export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('orders.ship');
   if not result.ok;
     return result;
+  elseif ship.freight <> 0 and not user_can('money.price');
+    return problem('freight': 'You can''t see prices, so leave this at 0.');
   elseif ship.freight < 0;
     return problem('freight': 'The freight can''t be below 0.');
   elseif ship.shipdate < d'2000-01-01'
@@ -488,7 +537,7 @@ dcl-proc writeShipment;
   elseif sqlcode < 0;
     return sqlProblem('lock the order');
   endif;
-  result = order_get(shp.orderid: order: lines: count);
+  result = readOrder(shp.orderid: order: lines: count);
   if not result.ok;
     return result;
   endif;
@@ -525,7 +574,7 @@ dcl-proc writeShipment;
     endif;
     value = 0;
     result = item_move(lines(i).itemid: 'S': -qty: value: shp.shipdate:
-                       'Shipment ' + %char(shp.id): ACCT_COGS);
+                       'Shipment ' + %char(shp.id): set_acct('COGS'));
     if not result.ok;
       return problem('line' + %char(i): result.message);
     endif;
@@ -543,7 +592,8 @@ dcl-proc writeShipment;
   endfor;
 
   exec sql select count(*) into :left from klordln
-            where orderid = :shp.orderid and shipped < qty;
+            where orderid = :shp.orderid and active = 'Y'
+              and shipped < qty;
   if sqlcode < 0;
     return sqlProblem('check the order');
   elseif left = 0;
@@ -565,13 +615,33 @@ dcl-proc ship_get export;
     count int(10);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s i int(10);
 
   count = 0;
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('shipments.see');
+  if result.ok;
+    result = readShip(id: ship: lines: count);
   endif;
+  if result.ok and not user_can('money.price');
+    ship.freight = 0;
+    for i = 1 to count;
+      lines(i).price = 0;
+    endfor;
+  endif;
+  return result;
+end-proc;
 
+// Without the right or the hiding, for use in here
+dcl-proc readShip;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    ship  likeds(ship_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
   exec sql select s.id, s.orderid, c.name, s.shipdate, s.carrier,
                   s.tracking, s.freight, coalesce(v.id, 0),
                   s.shippedby, s.shipped
@@ -626,12 +696,20 @@ end-proc;
 dcl-proc ship_listOpen export;
   dcl-pi *n likeds(result_t);
     toInvoice ind value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('shipments.see');
   if not result.ok;
     return result;
+  endif;
+  seePrice = user_can('money.price');
+  wantLive = 'Y';
+  if %parms >= 2;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wantAll = 'Y';
   if toInvoice;
@@ -646,7 +724,8 @@ dcl-proc ship_listOpen export;
       join klorder o on o.id = s.orderid
       join klcust c on c.id = o.custid
       left join klinv v on v.shipid = s.id
-     where :wantAll = 'Y' or v.id is null
+     where s.active = :wantLive
+       and (:wantAll = 'Y' or v.id is null)
      order by s.id desc
      for read only
      with nc;
@@ -669,6 +748,9 @@ dcl-proc ship_listNext export;
     return *off;
   endif;
   ship = shp;
+  if not seePrice;
+    ship.freight = 0;
+  endif;
   return *on;
 end-proc;
 

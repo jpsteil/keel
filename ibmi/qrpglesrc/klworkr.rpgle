@@ -9,6 +9,7 @@ dcl-f KLWORKD workstn extdesc('KLWORKD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLWORK_H
 
@@ -25,6 +26,7 @@ dcl-ds ind len(99) qualified;
   addNew    ind pos(6);
   toggle    ind pos(7);
   doIt      ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -39,6 +41,10 @@ dcl-ds ind len(99) qualified;
   askMade   ind pos(54);
   isError   ind pos(61);
   bad       ind pos(70) dim(3);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -52,12 +58,17 @@ dcl-s lrrn       int(10);
 dcl-s rowCount   int(10);
 dcl-s unfinished ind inz(*on);
 dcl-s message    varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed     ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -76,6 +87,10 @@ dow not ind.exit;
   endif;
 
   select;
+    when ind.archives;
+      archived = not archived;
+      TOPREC = 1;
+      loadList();
     when ind.addNew;
       addWork();
       if not ind.exit;
@@ -103,11 +118,12 @@ dcl-proc loadList;
   ind.badOption = *off;
   rowCount = 0;
   CTITLE = 'Keel - Work orders';
-  if unfinished;
+  if unfinished and not archived;
     CTITLE = 'Keel - Unfinished work orders';
   endif;
 
-  result = work_listOpen(unfinished);
+  archivedNote();
+  result = work_listOpen(unfinished and not archived: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -166,7 +182,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn WOSFL;
-    ind.badOption = (%check(' 4567': SOPT) > 0);
+    ind.badOption = (%check(' 34567': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -182,7 +198,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 4, 5, 6 or 7.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -201,7 +217,11 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    showWork(SID: SOPT);
+    if SOPT = '3';
+      archiveOne('work': SID);
+    else;
+      showWork(SID: SOPT);
+    endif;
     if ind.exit;
       return;
     endif;
@@ -221,7 +241,7 @@ dcl-proc addWork;
   dcl-s id   int(10);
   dcl-s code varchar(20);
 
-  result = user_may('C');
+  result = user_may('work.add');
   if not result.ok;
     message = result.message;
     failed = *on;
@@ -295,7 +315,14 @@ dcl-proc showWork;
 
   result = work_get(id: work: parts: count);
   if result.ok and option <> '5';
-    result = user_may('C');
+    select;
+      when option = '4';
+        result = user_may('work.cancel');
+      when option = '6';
+        result = user_may('work.issue');
+      other;
+        result = user_may('work.finish');
+    endsl;
     if result.ok and ((option = '7' and work.status <> 'I')
                    or (option <> '7' and work.status <> 'O'));
       result.ok = *off;
@@ -329,9 +356,11 @@ dcl-proc showWork;
   PSTATUS = statusText(work.status) + ', due '
           + %char(work.duedate: *iso);
   if work.status = 'D';
-    PSTATUS = 'Done, made ' + %char(work.doneqty) + ' for '
-            + %char(work.cost);
-  elseif work.status = 'I';
+    PSTATUS = 'Done, made ' + %char(work.doneqty);
+    if not ind.hideCost;
+      PSTATUS = %trimr(PSTATUS) + ' for ' + %char(work.cost);
+    endif;
+  elseif work.status = 'I' and not ind.hideCost;
     PSTATUS = %trimr(PSTATUS) + ', parts cost ' + %char(work.cost);
   endif;
   PDATE = %char(%date(): *iso);
@@ -411,3 +440,5 @@ dcl-proc showWork;
     ind.bad(2) = (result.field = 'qty' and option = '7');
   enddo;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

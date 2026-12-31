@@ -10,6 +10,7 @@ dcl-f KLSHIPD workstn extdesc('KLSHIPD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLORDR_H
 /copy QRPGLESRC,KLINV_H
 
@@ -17,6 +18,7 @@ dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   toggle    ind pos(7);
   doIt      ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -28,6 +30,10 @@ dcl-ds ind len(99) qualified;
   canDo     ind pos(52);
   isError   ind pos(61);
   badDate   ind pos(70);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -41,12 +47,17 @@ dcl-s lrrn      int(10);
 dcl-s rowCount  int(10);
 dcl-s toInvoice ind inz(*on);
 dcl-s message   varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed    ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -64,7 +75,11 @@ dow not ind.exit;
     TOPREC = CSRRRN;
   endif;
 
-  if ind.toggle;
+  if ind.archives;
+    archived = not archived;
+    TOPREC = 1;
+    loadList();
+  elseif ind.toggle;
     toInvoice = not toInvoice;
     TOPREC = 1;
     loadList();
@@ -86,11 +101,12 @@ dcl-proc loadList;
   ind.badOption = *off;
   rowCount = 0;
   CTITLE = 'Keel - Shipments';
-  if toInvoice;
+  if toInvoice and not archived;
     CTITLE = 'Keel - Shipments to invoice';
   endif;
 
-  result = ship_listOpen(toInvoice);
+  archivedNote();
+  result = ship_listOpen(toInvoice and not archived: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -135,7 +151,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn SPSFL;
-    ind.badOption = (%check(' 57': SOPT) > 0);
+    ind.badOption = (%check(' 357': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -151,7 +167,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 5 or 7.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -170,7 +186,11 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    showShipment(SID: (SOPT = '7'));
+    if SOPT = '3';
+      archiveOne('shipments': SID);
+    else;
+      showShipment(SID: (SOPT = '7'));
+    endif;
     if ind.exit;
       return;
     endif;
@@ -195,7 +215,7 @@ dcl-proc showShipment;
 
   result = ship_get(id: ship: lines: count);
   if result.ok and invoicing;
-    result = user_may('C');
+    result = user_may('invoices.add');
     if result.ok and ship.invoiceid > 0;
       result.ok = *off;
       result.message = 'Shipment ' + %char(id) + ' already has invoice '
@@ -280,3 +300,5 @@ dcl-proc showShipment;
     ind.badDate = *on;
   enddo;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

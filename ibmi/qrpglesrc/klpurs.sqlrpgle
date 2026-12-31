@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLPUR_H
@@ -14,6 +15,8 @@ dcl-ds shp likeds(rcpt_t);
 dcl-s wanted     varchar(40);
 dcl-s wantStatus char(1);
 dcl-s wantAll    char(1);
+dcl-s seeCost    ind;
+dcl-s wantLive   char(1);
 
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -26,18 +29,38 @@ dcl-proc po_get export;
     count int(10);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s i int(10);
 
   count = 0;
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('pos.see');
+  if result.ok;
+    result = readPo(id: po: lines: count);
   endif;
+  if result.ok and not user_can('money.cost');
+    po.total = 0;
+    for i = 1 to count;
+      lines(i).cost = 0;
+    endfor;
+  endif;
+  return result;
+end-proc;
 
+// Without the right or the hiding, for use in here
+dcl-proc readPo;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    po    likeds(po_t);
+    lines likeds(poline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
   exec sql select o.id, o.vendid, c.name, o.orderdate, o.vendref,
                   o.status,
                   coalesce((select sum(dec(round(l.qty * l.cost, 2), 13, 2))
                               from klpoln l
-                             where l.poid = o.id), 0),
+                             where l.poid = o.id and l.active = 'Y'), 0),
                   o.changedby, o.changed
              into :ord
              from klpo o
@@ -53,7 +76,7 @@ dcl-proc po_get export;
   exec sql declare polines cursor with hold for
     select l.itemid, i.sku, i.name, l.qty, l.cost, l.received
       from klpoln l join klitem i on i.id = l.itemid
-     where l.poid = :id
+     where l.poid = :id and l.active = 'Y'
      order by l.lineno
      for read only
      with nc;
@@ -98,7 +121,11 @@ dcl-proc po_check export;
   dcl-s amount packed(13: 2);
   dcl-s total  packed(15: 2) inz(0);
 
-  first = user_may('C');
+  if po.id = 0;
+    first = user_may('pos.add');
+  else;
+    first = user_may('pos.change');
+  endif;
   if not first.ok;
     return first;
   elseif count < 0 or count > PO_MAXLINES;
@@ -202,6 +229,7 @@ dcl-proc writeOrder;
     count int(10) value;
   end-pi;
   dcl-s i       int(10);
+  dcl-s last    int(10);
   dcl-s received int(10);
 
   ord.changedby = user_current();
@@ -234,7 +262,14 @@ dcl-proc writeOrder;
       return problem('': 'Part of this order has been received, '
                        + 'so it can''t be changed.');
     endif;
-    exec sql delete from klpoln where poid = :ord.id;
+    // The old lines stay, archived, out of the way of the new numbers
+    exec sql select greatest(coalesce(max(lineno), 0), 40)
+               into :last from klpoln
+              where poid = :ord.id;
+    if sqlcode >= 0;
+      exec sql update klpoln set active = 'N', lineno = lineno + :last
+                where poid = :ord.id and active = 'Y';
+    endif;
     if sqlcode < 0;
       return sqlProblem('replace the lines');
     endif;
@@ -260,7 +295,7 @@ dcl-proc po_cancel export;
   dcl-ds result likeds(result_t);
   dcl-s who varchar(30);
 
-  result = user_may('C');
+  result = user_may('pos.cancel');
   if not result.ok;
     return result;
   endif;
@@ -288,12 +323,20 @@ dcl-proc po_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
     status char(1) value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('pos.see');
   if not result.ok;
     return result;
+  endif;
+  seeCost = user_can('money.cost');
+  wantLive = 'Y';
+  if %parms >= 3;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wanted = %upper(%trim(search));
   wantStatus = status;
@@ -303,11 +346,12 @@ dcl-proc po_listOpen export;
            o.status,
            coalesce((select sum(dec(round(l.qty * l.cost, 2), 13, 2))
                        from klpoln l
-                      where l.poid = o.id), 0),
+                      where l.poid = o.id and l.active = 'Y'), 0),
            o.changedby, o.changed
       from klpo o
       join klvend c on c.id = o.vendid
-     where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
+     where o.active = :wantLive
+       and (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantStatus = ' ' or o.status = :wantStatus)
      order by o.id desc
      for read only
@@ -331,6 +375,9 @@ dcl-proc po_listNext export;
     return *off;
   endif;
   po = ord;
+  if not seeCost;
+    po.total = 0;
+  endif;
   return *on;
 end-proc;
 
@@ -346,7 +393,7 @@ dcl-proc rcpt_post export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('pos.receive');
   if not result.ok;
     return result;
   elseif rcpt.rcptdate < d'2000-01-01'
@@ -398,7 +445,7 @@ dcl-proc writeReceipt;
   elseif sqlcode < 0;
     return sqlProblem('lock the order');
   endif;
-  result = po_get(shp.poid: po: lines: count);
+  result = readPo(shp.poid: po: lines: count);
   if not result.ok;
     return result;
   endif;
@@ -438,7 +485,7 @@ dcl-proc writeReceipt;
       return problem('line' + %char(i): 'That value is too large.');
     endmon;
     result = item_move(lines(i).itemid: 'R': qty: value: shp.rcptdate:
-                       'Receipt ' + %char(shp.id): ACCT_UNBILLED);
+                       'Receipt ' + %char(shp.id): set_acct('UNBILLED'));
     if not result.ok;
       return problem('line' + %char(i): result.message);
     endif;
@@ -455,7 +502,8 @@ dcl-proc writeReceipt;
   endfor;
 
   exec sql select count(*) into :left from klpoln
-            where poid = :shp.poid and received < qty;
+            where poid = :shp.poid and active = 'Y'
+              and received < qty;
   if sqlcode < 0;
     return sqlProblem('check the order');
   elseif left = 0;
@@ -477,13 +525,33 @@ dcl-proc rcpt_get export;
     count int(10);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s i int(10);
 
   count = 0;
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('receipts.see');
+  if result.ok;
+    result = readRcpt(id: rcpt: lines: count);
   endif;
+  if result.ok and not user_can('money.cost');
+    rcpt.goods = 0;
+    for i = 1 to count;
+      lines(i).cost = 0;
+    endfor;
+  endif;
+  return result;
+end-proc;
 
+// Without the right or the hiding, for use in here
+dcl-proc readRcpt;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    rcpt  likeds(rcpt_t);
+    lines likeds(poline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
   exec sql select s.id, s.poid, c.name, s.rcptdate, s.slip,
                   coalesce((select sum(sl.cost) from klrcptln sl
                             where sl.rcptid = s.id), 0),
@@ -539,12 +607,20 @@ end-proc;
 dcl-proc rcpt_listOpen export;
   dcl-pi *n likeds(result_t);
     toBill ind value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('receipts.see');
   if not result.ok;
     return result;
+  endif;
+  seeCost = user_can('money.cost');
+  wantLive = 'Y';
+  if %parms >= 2;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wantAll = 'Y';
   if toBill;
@@ -560,7 +636,8 @@ dcl-proc rcpt_listOpen export;
       join klpo o on o.id = s.poid
       join klvend c on c.id = o.vendid
       left join klbill v on v.rcptid = s.id
-     where :wantAll = 'Y' or v.id is null
+     where s.active = :wantLive
+       and (:wantAll = 'Y' or v.id is null)
      order by s.id desc
      for read only
      with nc;
@@ -583,6 +660,9 @@ dcl-proc rcpt_listNext export;
     return *off;
   endif;
   rcpt = shp;
+  if not seeCost;
+    rcpt.goods = 0;
+  endif;
   return *on;
 end-proc;
 

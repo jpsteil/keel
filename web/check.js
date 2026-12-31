@@ -9,6 +9,7 @@ const text = (max, more = {}) => ({ kind: 'text', max, ...more });
 const number = (whole, decimals = 0, more = {}) => ({ kind: 'number', whole, decimals, ...more });
 const date = (more = {}) => ({ kind: 'date', ...more });
 const lines = (fields) => ({ kind: 'lines', fields });
+const list = (of, most, more = {}) => ({ kind: 'list', of, most, ...more });
 
 const BLANK = { text: '', number: 0, date: '0001-01-01' };
 
@@ -59,6 +60,13 @@ function check(fields, body) {
   }
   const clean = {};
   for (const [name, spec] of Object.entries(fields)) {
+    if (spec.kind === 'list') {
+      const values = body[name] === undefined ? [] : body[name];
+      if (!Array.isArray(values)) throw new Problem(422, `${name} must be a list.`, name);
+      if (values.length > spec.most) throw new Problem(422, `There can be up to ${spec.most} ${name}.`, name);
+      clean[name] = values.map((value) => one(spec.of, value, name));
+      continue;
+    }
     if (spec.kind !== 'lines') {
       clean[name] = one(spec, body[name], name);
       continue;
@@ -78,4 +86,4 @@ function check(fields, body) {
   return clean;
 }
 
-module.exports = { text, number, date, lines, check, isDate };
+module.exports = { text, number, date, lines, list, check, isDate };

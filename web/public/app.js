@@ -8,7 +8,9 @@ const root = document.getElementById('app');
 // ---- Small tools ------------------------------------------------
 
 // h('td', { class: 'num' }, 'text', node): text is never read as HTML
+// A link to a page this person may not see is only its text
 function h(tag, attrs = {}, ...children) {
+  if (tag === 'a' && attrs.href && !mayOpen(attrs.href)) return h('span', {}, ...children);
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs)) {
     if (value === undefined || value === null || value === false) continue;
@@ -54,10 +56,21 @@ const put = (path, body) => call('PUT', path, body);
 
 const fixed = (least, most) => new Intl.NumberFormat('en-US', { minimumFractionDigits: least, maximumFractionDigits: most });
 const FORMATS = { money: fixed(2, 2), qty: fixed(0, 3), cost: fixed(2, 4), parts: fixed(0, 4) };
-const money = (n) => FORMATS.money.format(n);
+// Amounts someone may not see aren't sent. They are undefined here
+const isHidden = (n) => n === undefined || Number.isNaN(n);
+const money = (n) => (isHidden(n) ? undefined : FORMATS.money.format(n));
+const cost = (n) => (isHidden(n) ? undefined : FORMATS.cost.format(n));
 const qty = (n) => FORMATS.qty.format(n);
-const mayChange = () => me.role !== 'V';
-const isAdmin = () => me.role === 'A';
+// All of these rights, with a space between
+const can = (rights) => !rights || rights.split(' ').every((right) => me && me.rights.includes(right));
+// What it takes to open each page. The API checks it again
+const SEES = {
+  customers: 'customers.see', orders: 'orders.see', shipments: 'shipments.see', invoices: 'invoices.see', receivables: 'invoices.see money.credit',
+  vendors: 'vendors.see', 'purchase-orders': 'pos.see', receipts: 'receipts.see', bills: 'bills.see', payables: 'bills.see money.cost',
+  items: 'items.see', 'work-orders': 'work.see', accounts: 'accounts.see', entries: 'entries.see', balances: 'accounts.see money.books',
+  users: 'admin', roles: 'admin', settings: 'settings.see',
+};
+const mayOpen = (to) => !to.startsWith('#/') || can(SEES[to.split(/[/?]/)[1]]);
 
 // ---- What the codes mean ----------------------------------------
 
@@ -71,7 +84,6 @@ const status = (kind) => (row) => tag(...(STATUS[kind][row.status] || [row.statu
 const active = (row) => (row.active === 'Y' ? 'Yes' : tag('No'));
 const ACCOUNT_TYPES = { A: 'Asset', L: 'Liability', E: 'Equity', I: 'Income', X: 'Expense' };
 const ITEM_TYPES = { B: 'Bought', M: 'Made here' };
-const ROLES = { A: 'Administrator', U: 'User', V: 'View only' };
 const MOVES = { R: 'Received', S: 'Shipped', A: 'Adjusted', I: 'Issued to work order', P: 'Made' };
 
 // ---- Tables -----------------------------------------------------
@@ -86,11 +98,14 @@ function cell(row, [, value, format]) {
 
 function table(rows, columns, { link, foot, empty = 'Nothing here yet.' } = {}) {
   if (!rows.length) return h('div', { class: 'scroll' }, h('div', { class: 'empty' }, empty));
+  // A column with nothing but hidden amounts isn't shown
+  columns = columns.filter(([, value]) => rows.some((row) => !isHidden(typeof value === 'function' ? value(row) : row[value])));
+  if (typeof foot === 'function') foot = foot(columns.length);
   return h('div', { class: 'scroll' }, h('table', {},
     h('thead', {}, h('tr', {}, columns.map(([name, , format]) => h('th', { class: FORMATS[format] ? 'num' : undefined }, name)))),
     h('tbody', {}, rows.map((row) => {
       const cells = columns.map((column) => cell(row, column));
-      const to = link && link(row);
+      const to = link && mayOpen(link(row)) && link(row);
       if (!to) return h('tr', {}, cells);
       // The first cell is a real link, for the keyboard
       const text = [...cells[0].childNodes];
@@ -100,10 +115,10 @@ function table(rows, columns, { link, foot, empty = 'Nothing here yet.' } = {}) 
     foot && h('tfoot', {}, foot)));
 }
 
-const facts = (...list) => h('div', { class: 'card' }, h('dl', {}, list.filter(Boolean).map(([name, value]) =>
-  h('div', {}, h('dt', {}, name), h('dd', {}, value === '' || value === null || value === undefined ? '–' : value)))));
+const facts = (...list) => h('div', { class: 'card' }, h('dl', {}, list.filter((one) => one && one[1] !== undefined).map(([name, value]) =>
+  h('div', {}, h('dt', {}, name), h('dd', {}, value === '' || value === null ? '–' : value)))));
 
-const totalRow = (columns, label, value) => h('tr', {}, h('td', { colspan: columns - 1 }, label), h('td', { class: 'num' }, money(value)));
+const totalRow = (columns, label, value) => !isHidden(value) && h('tr', {}, h('td', { colspan: columns - 1 }, label), h('td', { class: 'num' }, money(value)));
 
 // ---- Forms ------------------------------------------------------
 
@@ -115,6 +130,12 @@ function field(f, value) {
   } else if (f.type === 'pick') {
     const picker = pick(f.from, value || null, { name: f.name });
     input = picker;
+  } else if (f.type === 'ticks') {
+    // Options are { value, label, about, group }
+    let group = '';
+    return h('fieldset', { class: 'ticks', name: f.name }, h('legend', {}, f.label), f.hint && h('small', {}, f.hint),
+      f.options.map((o) => [o.group && o.group !== group && h('h3', {}, group = o.group),
+        h('label', {}, h('input', { type: 'checkbox', value: String(o.value), checked: (value || []).includes(o.value) }), h('span', {}, o.label, o.about && h('small', {}, o.about)))]));
   } else {
     input = h('input', {
       name: f.name, value: value ?? '', maxlength: f.max, required: f.required, autocomplete: f.autocomplete || 'off',
@@ -127,6 +148,7 @@ function field(f, value) {
 const valueOf = (form, f) => {
   const input = form.querySelector(`[name="${f.name}"]`);
   if (f.type === 'pick') return Number(input.dataset.id || 0);
+  if (f.type === 'ticks') return f.options.filter((o) => input.querySelector(`input[value="${CSS.escape(String(o.value))}"]`).checked).map((o) => o.value);
   return f.type === 'password' ? input.value : input.value.trim();
 };
 
@@ -185,11 +207,11 @@ function dialog(title, options) {
 
 // Choose from a list as you type. The web's F4
 const SOURCES = {
-  customer: { path: '/customers', query: { active: 'Y' }, id: 'id', show: (r) => r.name, more: (r) => `No. ${r.id}` },
-  vendor: { path: '/vendors', query: { active: 'Y' }, id: 'id', show: (r) => r.name, more: (r) => `No. ${r.id}` },
-  item: { path: '/items', query: { active: 'Y' }, id: 'sku', show: (r) => r.sku, more: (r) => `${r.name}, ${qty(r.onhand)} in stock` },
-  made: { path: '/items', query: { active: 'Y', type: 'M' }, id: 'sku', show: (r) => r.sku, more: (r) => r.name },
-  account: { path: '/accounts', query: { active: 'Y' }, id: 'acctno', show: (r) => String(r.acctno), more: (r) => r.name },
+  customer: { path: '/customers', id: 'id', show: (r) => r.name, more: (r) => `No. ${r.id}` },
+  vendor: { path: '/vendors', id: 'id', show: (r) => r.name, more: (r) => `No. ${r.id}` },
+  item: { path: '/items', id: 'sku', show: (r) => r.sku, more: (r) => `${r.name}, ${qty(r.onhand)} in stock` },
+  made: { path: '/items', query: { type: 'M' }, id: 'sku', show: (r) => r.sku, more: (r) => r.name },
+  account: { path: '/accounts', id: 'acctno', show: (r) => String(r.acctno), more: (r) => r.name },
 };
 let pickers = 0;
 
@@ -314,7 +336,7 @@ const MENU = [
   ['Purchasing', [['vendors', 'Vendors'], ['purchase-orders', 'Purchase orders'], ['receipts', 'Receipts'], ['bills', 'Bills'], ['payables', 'What we owe']]],
   ['Stock', [['items', 'Items'], ['work-orders', 'Work orders']]],
   ['Accounting', [['accounts', 'Accounts'], ['entries', 'Journal entries'], ['balances', 'Trial balance']]],
-  ['Keel', [['users', 'Users', 'A']]],
+  ['Keel', [['users', 'Users'], ['roles', 'Roles'], ['settings', 'Company settings']]],
 ];
 
 function show(title, buttons, ...content) {
@@ -324,9 +346,9 @@ function show(title, buttons, ...content) {
   document.title = `${title} – Keel`;
   root.replaceChildren(h('div', { class: 'frame' },
     h('nav', { 'aria-label': 'Main' },
-      h('a', { class: 'brand', href: '#/home' }, h('img', { src: '/keel.svg', alt: '' }), 'Keel'),
+      h('a', { class: 'brand', href: '#/home' }, h('img', { src: '/keel.svg', alt: '' }), h('span', {}, 'Keel', me.company.name && h('small', {}, me.company.name))),
       MENU.map(([group, links]) => {
-        const mine = links.filter(([, , needs]) => !needs || me.role === needs);
+        const mine = links.filter(([to]) => can(SEES[to]));
         return mine.length ? [group && h('h2', {}, group),
           mine.map(([to, name]) => h('a', { href: `#/${to}`, 'aria-current': to === here && 'page' }, name))] : [];
       }),
@@ -338,7 +360,7 @@ function show(title, buttons, ...content) {
 
 const say = (text, tone = 'good') => { flash = { text, tone }; };
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
-const link = (text, to, main) => h('a', { class: `button ${main ? 'main' : ''}`, href: to }, text);
+const link = (text, to, main) => mayOpen(to) && h('a', { class: `button ${main ? 'main' : ''}`, href: to }, text);
 const act = (text, onclick, main) => h('button', { class: main ? 'main' : undefined, onclick }, text);
 
 // A question before something that can't be undone
@@ -348,7 +370,20 @@ const ask = (title, about, button, path, then) => dialog(title, {
 
 const pages = {};
 
-function listPage(name, { title, path = `/${name}`, columns, search, filter, add, empty, row = (r) => `#/${name}/${r.id}` }) {
+// Archive a record, or bring it back. Nothing is ever deleted
+function archiver(path, right, record, what, id = record.id) {
+  if (!can(`${right}.archive`)) return null;
+  if (record.active === 'N') {
+    return act('Bring back', async () => {
+      try { await post(`${path}/${id}/restore`); say(`${what} is back in the lists.`); render(); } catch (error) { oops(error); }
+    });
+  }
+  return act('Archive', () => ask(`Archive ${what}?`, 'It leaves the lists, but still counts in stock and the books. You can bring it back.',
+    'Archive', `${path}/${id}/archive`, () => { say(`${what} was archived.`); render(); }));
+}
+const archivedNote = (record) => record.active === 'N' && h('p', { class: 'note' }, 'This is archived.');
+
+function listPage(name, { title, path = `/${name}`, columns, search, filter, add, empty, archived = true, row = (r) => `#/${name}/${r.id}` }) {
   pages[name] = async (_, query) => {
     const box = h('div');
     let turn = 0;
@@ -368,42 +403,53 @@ function listPage(name, { title, path = `/${name}`, columns, search, filter, add
     };
     let timer;
     await load();
-    show(title, add && (add[2] || mayChange)() && link(add[0], add[1], true),
-      (search || filter) && h('div', { class: 'tools' },
+    show(title, add && can(add[2]) && link(add[0], add[1], true),
+      (search || filter || archived) && h('div', { class: 'tools' },
         search && h('input', {
           type: 'search', placeholder: search, 'aria-label': search, value: query.search || '', maxlength: 40,
           oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => set('search', e.target.value.trim()), 250); },
         }),
         filter && h('select', { 'aria-label': 'Show', onchange: (e) => set(filter.name, e.target.value) },
-          Object.entries(filter.options).map(([value, text]) => h('option', { value, selected: value === (query[filter.name] || '') }, text)))),
+          Object.entries(filter.options).map(([value, text]) => h('option', { value, selected: value === (query[filter.name] || '') }, text))),
+        archived && h('select', { 'aria-label': 'Current or archived', onchange: (e) => set('archived', e.target.value) },
+          [['', 'Current'], ['Y', 'Archived']].map(([value, text]) => h('option', { value, selected: value === (query.archived || '') }, text)))),
       box);
   };
 }
 
-// Pages for one record that is shown as a form
-function recordPage(name, { what, path = `/${name}`, fields, extra, id = 'id', title = (r) => r.name, may = () => mayChange() }) {
-  const save = (old) => async (values) => {
-    for (const f of fields) if (f.type === 'number' && values[f.name] === '') values[f.name] = 0;
+// Pages for one record that is shown as a form. Fields may be a function
+// that gets them. A field with needs is only for those with that right
+function recordPage(name, { what, path = `/${name}`, fields, extra, right, id = 'id', title = (r) => r.name, may = () => can(right ? `${right}.change` : 'admin') }) {
+  const mine = async () => (typeof fields === 'function' ? await fields() : fields).filter((f) => can(f.needs));
+  const save = (list, old) => async (values) => {
+    for (const f of list) if (f.type === 'number' && values[f.name] === '') values[f.name] = 0;
     if (!old) {
       const made = await post(path, values);
       say(`${title(made)} was added.`);
       go(`#/${name}/${made[id]}`);
     } else {
-      for (const f of fields) if (f.readonly) delete values[f.name];
-      const now = await put(`${path}/${old[id]}`, { ...values, changed: old.changed });
+      for (const f of list) if (f.readonly) delete values[f.name];
+      const now = await put(`${path}/${old[id]}`, { active: old.active, ...values, changed: old.changed });
       say(`${title(now)} was changed.`);
       render();
     }
   };
-  pages[`${name}/new`] = async () => show(`Add ${what}`, null, h('div', { class: 'card' },
-    form({ fields: fields.map((f) => ({ ...f, readonly: false })), save: save(null), cancel: () => history.back() })));
+  const told = (f, value) => {
+    if (f.type !== 'ticks') return f.options ? f.options[value] : String(value || '–');
+    return f.options.filter((o) => value.includes(o.value)).map((o) => o.label).join(', ') || '–';
+  };
+  pages[`${name}/new`] = async () => {
+    const list = await mine();
+    show(`Add ${what}`, null, h('div', { class: 'card' },
+      form({ fields: list.map((f) => ({ ...f, readonly: false })), save: save(list, null), cancel: () => history.back() })));
+  };
   pages[`${name}/one`] = async ([key]) => {
-    const record = await get(`${path}/${key}`);
+    const [record, list] = await Promise.all([get(`${path}/${key}`), mine()]);
     const more = extra ? await extra(record) : {};
-    show(title(record), more.buttons, more.before,
-      h('div', { class: 'card' }, may()
-        ? form({ fields, values: record, save: save(record) })
-        : h('dl', {}, fields.map((f) => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.options ? f.options[record[f.name]] : String(record[f.name] || '–')))))),
+    show(title(record), [more.buttons, right && archiver(path, right, record, title(record), record[id])], right && archivedNote(record), more.before,
+      h('div', { class: 'card' }, may(record)
+        ? form({ fields: list, values: record, save: save(list, record) })
+        : h('dl', {}, list.map((f) => h('div', {}, h('dt', {}, f.label), h('dd', {}, told(f, record[f.name])))))),
       more.after, record.changedby && h('p', { class: 'muted' }, `Last changed ${record.changed.slice(0, 10)} by ${record.changedby}`));
   };
 }
@@ -413,22 +459,23 @@ const dateField = (label = 'Date', more = {}) => ({ name: 'date', label, type: '
 
 pages.home = async () => {
   const s = await get('/summary');
-  const tile = (value, text, to, more) => h('a', { class: 'tile', href: to }, h('b', {}, value), text, more && h('div', {}, h('small', { class: 'late' }, more)));
-  show('At a glance', null,
-    h('h2', {}, 'To do'),
-    h('div', { class: 'tiles' },
-      tile(s.ordersopen, 'sales orders to ship', '#/orders?status=O', s.ordersheld ? `${s.ordersheld} more on credit hold` : ''),
-      tile(s.toinvoice, 'shipments to invoice', '#/shipments?todo=Y'),
-      tile(s.posopen, 'purchase orders to come', '#/purchase-orders?status=O'),
-      tile(s.tobill, 'receipts without a bill', '#/receipts?todo=Y'),
-      tile(s.workopen, 'work orders unfinished', '#/work-orders?todo=Y'),
-      tile(s.lowstock, 'items to reorder', '#/items?low=Y')),
-    h('h2', {}, 'Money'),
-    h('div', { class: 'tiles' },
-      tile(money(s.cash), 'cash', '#/entries?account=1000'),
-      tile(money(s.owedtous), 'owed to us', '#/receivables', s.owedtouslate ? `${money(s.owedtouslate)} late` : ''),
-      tile(money(s.weowe), 'we owe', '#/payables', s.weowelate ? `${money(s.weowelate)} late` : ''),
-      tile(money(s.stockvalue), 'in stock', '#/items')));
+  // Only what this person may see was sent
+  const tile = (value, text, to, more) => value !== undefined
+    && h('a', { class: 'tile', href: to }, h('b', {}, value), text, more && h('div', {}, h('small', { class: 'late' }, more)));
+  const tiles = (title, list) => list.some(Boolean) && [h('h2', {}, title), h('div', { class: 'tiles' }, list)];
+  const work = tiles('To do', [
+    tile(s.ordersopen, 'sales orders to ship', '#/orders?status=O', s.ordersheld ? `${s.ordersheld} more on credit hold` : ''),
+    tile(s.toinvoice, 'shipments to invoice', '#/shipments?todo=Y'),
+    tile(s.posopen, 'purchase orders to come', '#/purchase-orders?status=O'),
+    tile(s.tobill, 'receipts without a bill', '#/receipts?todo=Y'),
+    tile(s.workopen, 'work orders unfinished', '#/work-orders?todo=Y'),
+    tile(s.lowstock, 'items to reorder', '#/items?low=Y')]);
+  const sums = tiles('Money', [
+    tile(money(s.cash), 'cash', '#/balances'),
+    tile(money(s.owedtous), 'owed to us', '#/receivables', s.owedtouslate ? `${money(s.owedtouslate)} late` : ''),
+    tile(money(s.weowe), 'we owe', '#/payables', s.weowelate ? `${money(s.weowelate)} late` : ''),
+    tile(money(s.stockvalue), 'in stock', '#/items')]);
+  show('At a glance', null, work, sums, !work && !sums && h('p', {}, 'You have no roles that show anything yet. Ask a Keel administrator.'));
 };
 
 // Customers and vendors
@@ -439,41 +486,40 @@ const CONTACT = [
   { name: 'region', label: 'State', max: 20 }, { name: 'postcode', label: 'Postal code', max: 12 },
 ];
 const ACTIVE_FIELD = { name: 'active', label: 'Active', type: 'choice', options: YES_NO, value: 'Y' };
-const PARTNER_COLUMNS = [['Name', 'name', 'wide'], ['City', 'city'], ['Contact', 'contact'], ['Phone', 'phone'], ['Active', active]];
-const ONLY_ACTIVE = { name: 'active', options: { '': 'All', Y: 'Only active' } };
+const PARTNER_COLUMNS = [['Name', 'name', 'wide'], ['City', 'city'], ['Contact', 'contact'], ['Phone', 'phone']];
 
-listPage('customers', { title: 'Customers', columns: PARTNER_COLUMNS, search: 'Search by name', filter: ONLY_ACTIVE, add: ['Add a customer', '#/customers/new'] });
+listPage('customers', { title: 'Customers', columns: PARTNER_COLUMNS, search: 'Search by name', add: ['Add a customer', '#/customers/new', 'customers.add'] });
 recordPage('customers', {
-  what: 'a customer', fields: [...CONTACT,
-    { name: 'creditlim', label: 'Credit limit', type: 'number', hint: '0 means no credit' },
-    { name: 'taxrate', label: 'Tax rate, %', type: 'number' }, ACTIVE_FIELD],
+  what: 'a customer', right: 'customers', fields: () => [...CONTACT,
+    { name: 'creditlim', label: 'Credit limit', type: 'number', needs: 'money.credit', value: me.company.creditlim, hint: '0 means no credit' },
+    { name: 'taxrate', label: 'Tax rate, %', type: 'number', value: me.company.taxrate }],
   extra: async (r) => ({ buttons: [link('Orders', `#/orders?search=${encodeURIComponent(r.name)}`), link('Invoices', `#/invoices?search=${encodeURIComponent(r.name)}`)] }),
 });
-listPage('vendors', { title: 'Vendors', columns: PARTNER_COLUMNS, search: 'Search by name', filter: ONLY_ACTIVE, add: ['Add a vendor', '#/vendors/new'] });
+listPage('vendors', { title: 'Vendors', columns: PARTNER_COLUMNS, search: 'Search by name', add: ['Add a vendor', '#/vendors/new', 'vendors.add'] });
 recordPage('vendors', {
-  what: 'a vendor', fields: [...CONTACT, { name: 'terms', label: 'Days to pay', type: 'number', value: 30, hint: 'From the date of the bill' }, ACTIVE_FIELD],
+  what: 'a vendor', right: 'vendors', fields: () => [...CONTACT, { name: 'terms', label: 'Days to pay', type: 'number', value: me.company.terms, hint: 'From the date of the bill' }],
   extra: async (r) => ({ buttons: [link('Orders', `#/purchase-orders?search=${encodeURIComponent(r.name)}`), link('Bills', `#/bills?search=${encodeURIComponent(r.name)}`)] }),
 });
 
 // Items
 listPage('items', {
-  title: 'Items', search: 'Search by item or name', add: ['Add an item', '#/items/new'],
+  title: 'Items', search: 'Search by item or name', add: ['Add an item', '#/items/new', 'items.add'],
   filter: { name: 'low', options: { '': 'All', Y: 'Only those to reorder' } }, empty: 'No items to show.',
   columns: [['Item', 'sku'], ['Name', 'name', 'wide'], ['Type', (r) => ITEM_TYPES[r.type]],
     ['In stock', (r) => (r.active === 'Y' && r.onhand <= r.reorder ? h('span', { class: 'late' }, `${qty(r.onhand)} low`) : r.onhand), 'qty'],
-    ['Unit', 'unit'], ['Average cost', 'cost', 'cost'], ['Price', 'price', 'money'], ['Active', active]],
+    ['Unit', 'unit'], ['Average cost', 'cost', 'cost'], ['Price', 'price', 'money']],
 });
 recordPage('items', {
-  what: 'an item', title: (r) => `${r.sku} ${r.name}`, fields: [
+  what: 'an item', right: 'items', title: (r) => `${r.sku} ${r.name}`, fields: [
     { name: 'sku', label: 'Item', max: 20 }, { name: 'name', label: 'Name', max: 40 },
     { name: 'type', label: 'Type', type: 'choice', options: ITEM_TYPES, value: 'B' }, { name: 'unit', label: 'Unit', max: 6, value: 'EA' },
-    { name: 'price', label: 'Price', type: 'number' }, { name: 'reorder', label: 'Reorder at', type: 'number', hint: 'Low when stock is at or under this' }, ACTIVE_FIELD],
+    { name: 'price', label: 'Price', type: 'number', needs: 'money.price' }, { name: 'reorder', label: 'Reorder at', type: 'number', hint: 'Low when stock is at or under this' }],
   extra: async (item) => {
     const [moves, parts] = await Promise.all([get(`/items/${item.id}/movements`), item.type === 'M' ? get(`/items/${item.id}/parts`) : []]);
     const adjust = () => dialog('Adjust stock', {
       about: `There are ${qty(item.onhand)} now. Type how many to add, or a number below 0 to take away.`,
       fields: [{ name: 'qty', label: 'Change', type: 'number' }, dateField(), { name: 'ref', label: 'Reason', max: 20 },
-        { name: 'unitcost', label: 'Cost of each, when adding', type: 'number', hint: 'Blank means the average' }],
+        can('money.cost') && { name: 'unitcost', label: 'Cost of each, when adding', type: 'number', hint: 'Blank means the average' }].filter(Boolean),
       button: 'Adjust',
       save: async (v) => { await post(`/items/${item.id}/stock`, { ...v, kind: 'A' }); say('Stock was adjusted.'); render(); },
     });
@@ -484,8 +530,8 @@ recordPage('items', {
       });
     };
     return {
-      buttons: mayChange() && [item.type === 'M' && act('Change parts list', editParts), act('Adjust stock', adjust)],
-      before: facts(['In stock', `${qty(item.onhand)} ${item.unit}`], ['Average cost', FORMATS.cost.format(item.cost)], ['Worth', money(item.value)]),
+      buttons: [item.type === 'M' && can('items.parts') && act('Change parts list', editParts), can('items.stock') && act('Adjust stock', adjust)],
+      before: facts(['In stock', `${qty(item.onhand)} ${item.unit}`], ['Average cost', cost(item.cost)], ['Worth', money(item.value)]),
       after: [
         item.type === 'M' && [h('h2', {}, 'Made of'), table(parts, [['Item', 'sku'], ['Name', 'name', 'wide'], ['For one', 'qty', 'parts'], ['In stock', 'onhand', 'qty']],
           { link: (r) => `#/items/${r.itemid}`, empty: 'It has no parts list yet.' })],
@@ -520,7 +566,7 @@ function orderPages(name, o) {
     }));
   };
   listPage(name, {
-    title: o.title, search: `Search by ${o.partyLabel.toLowerCase()}`, add: ['Add an order', `#/${name}/new`], filter: { name: 'status', options: o.statuses },
+    title: o.title, search: `Search by ${o.partyLabel.toLowerCase()}`, add: ['Add an order', `#/${name}/new`, `${o.right}.add`], filter: { name: 'status', options: o.statuses },
     columns: [['Order', 'id', 'id'], ['Date', 'date'], [o.partyLabel, o.partyName, 'wide'], ['Their number', 'ref'], ['Total', 'total', 'money'], ['Status', status(o.kind)]],
   });
   pages[`${name}/new`] = async () => show('Add an order', null, editor(null));
@@ -530,9 +576,10 @@ function orderPages(name, o) {
     const started = order.lines.some((l) => l[o.done] > 0);
     const move = () => {
       const left = order.lines.map((l) => ({ ...l, left: Number((l.qty - l[o.done]).toFixed(3)) }));
+      const moveFields = o.moveFields.filter((f) => can(f.needs));
       const inputs = left.map((l) => h('input', { inputmode: 'decimal', value: String(l.left), 'aria-label': `${o.verb} ${l.sku}` }));
       dialog(`${o.verb} order ${id}`, {
-        wide: true, fields: [dateField(), ...o.moveFields], button: o.verb,
+        wide: true, fields: [dateField(), ...moveFields], button: o.verb,
         more: [h('div', { class: 'scroll' }, h('table', { class: 'edit' },
           h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Name'), h('th', { class: 'num' }, 'Left'), h('th', { class: 'num' }, o.now))),
           h('tbody', {}, left.map((l, i) => h('tr', { 'data-used': '' }, h('td', {}, l.sku), h('td', { class: 'wide' }, l.name), h('td', { class: 'num' }, qty(l.left)), h('td', { class: 'num' }, inputs[i]))))))],
@@ -543,25 +590,36 @@ function orderPages(name, o) {
         },
       });
     };
-    show(`${o.oneTitle} ${id}`, mayChange() && [
-      order.status === 'H' && isAdmin() && act('Release from hold', () => ask(`Release order ${id}?`, 'It goes over the customer\'s credit limit.', 'Release', `/${name}/${id}/release`, () => { say('The order was released.'); render(); })),
-      ['O', 'H'].includes(order.status) && act('Cancel order', () => ask(`Cancel order ${id}?`, started ? `What has already been ${o.doneWord} stays as it is.` : 'Nothing on it has been handled yet.', 'Cancel the order', `/${name}/${id}/cancel`, () => { say('The order was cancelled.'); render(); })),
-      ['O', 'H'].includes(order.status) && !started && link('Change', `#/${name}/${id}/change`),
-      order.status === 'O' && act(o.verb, move, true)],
-    facts([o.partyLabel, h('a', { href: `#/${o.partyPage}/${order[o.party]}` }, order[o.partyName])], ['Date', order.date], ['Their number', order.ref],
+    show(`${o.oneTitle} ${id}`, [
+      order.status === 'H' && can(`${o.right}.release`) && act('Release from hold', () => ask(`Release order ${id}?`, 'It goes over the customer\'s credit limit.', 'Release', `/${name}/${id}/release`, () => { say('The order was released.'); render(); })),
+      ['O', 'H'].includes(order.status) && can(`${o.right}.cancel`) && act('Cancel order', () => ask(`Cancel order ${id}?`, started ? `What has already been ${o.doneWord} stays as it is.` : 'Nothing on it has been handled yet.', 'Cancel the order', `/${name}/${id}/cancel`, () => { say('The order was cancelled.'); render(); })),
+      ['O', 'H'].includes(order.status) && !started && can(`${o.right}.change`) && link('Change', `#/${name}/${id}/change`),
+      !['O', 'H'].includes(order.status) && archiver(`/${name}`, o.right, order, `Order ${id}`),
+      o.picks && order.status === 'O' && link('Picking list', `#/${name}/${id}/pick`),
+      order.status === 'O' && can(o.moveRight) && act(o.verb, move, true)],
+    archivedNote(order), facts([o.partyLabel, h('a', { href: `#/${o.partyPage}/${order[o.party]}` }, order[o.partyName])], ['Date', order.date], ['Their number', order.ref],
       ['Status', status(o.kind)(order)], ['Last changed', `${order.changed.slice(0, 10)} by ${order.changedby}`]),
     table(order.lines, [['Item', 'sku'], ['Name', 'name', 'wide'], ['Quantity', 'qty', 'qty'], [o.doneLabel, o.done, 'qty'], [o.priceLabel, o.price, o.format],
-      ['Amount', (l) => Math.round(l.qty * l[o.price] * 100) / 100, 'money']], { link: (l) => `#/items/${l.itemid}`, foot: totalRow(6, 'Total', order.total) }));
+      ['Amount', (l) => Math.round(l.qty * l[o.price] * 100) / 100, 'money']], { link: (l) => `#/items/${l.itemid}`, foot: (n) => totalRow(n, 'Total', order.total) }));
   };
 }
 orderPages('orders', {
-  title: 'Sales orders', oneTitle: 'Sales order', kind: 'order', party: 'custid', partyName: 'custname', partyLabel: 'Customer', partyPage: 'customers', from: 'customer',
+  right: 'orders', moveRight: 'orders.ship', picks: true, title: 'Sales orders', oneTitle: 'Sales order', kind: 'order', party: 'custid', partyName: 'custname', partyLabel: 'Customer', partyPage: 'customers', from: 'customer',
   price: 'price', priceLabel: 'Price', format: 'money', done: 'shipped', doneLabel: 'Shipped', doneWord: 'shipped', verb: 'Ship', move: 'ship', now: 'Ship now',
   madeName: 'Shipment', madePage: 'shipments', statuses: { '': 'All', O: 'Open', H: 'On hold', S: 'Shipped', X: 'Cancelled' },
-  moveFields: [{ name: 'carrier', label: 'Carrier', max: 20 }, { name: 'tracking', label: 'Tracking', max: 30 }, { name: 'freight', label: 'Freight to charge', type: 'number' }],
+  moveFields: [{ name: 'carrier', label: 'Carrier', max: 20 }, { name: 'tracking', label: 'Tracking', max: 30 }, { name: 'freight', label: 'Freight to charge', type: 'number', needs: 'money.price' }],
 });
+
+// What to take from the shelves for an order, to print
+pages['orders/pick'] = async ([id]) => {
+  const order = await get(`/orders/${id}/picking`);
+  show(`Picking list for order ${id}`, [link('Back to the order', `#/orders/${id}`), act('Print', () => print(), true)],
+    facts(['Customer', order.custname], ['Order date', order.date], ['Their number', order.ref], ['Printed', me.today]),
+    table(order.lines, [['Item', 'sku'], ['Name', 'name', 'wide'], ['To pick', 'leftqty', 'qty'], ['Unit', 'unit'],
+      ['In stock', (l) => (l.onhand < l.leftqty ? h('span', { class: 'late' }, `${qty(l.onhand)} short`) : l.onhand), 'qty'], ['Picked', () => '________']], { empty: 'Everything has shipped.' }));
+};
 orderPages('purchase-orders', {
-  title: 'Purchase orders', oneTitle: 'Purchase order', kind: 'po', party: 'vendid', partyName: 'vendname', partyLabel: 'Vendor', partyPage: 'vendors', from: 'vendor',
+  right: 'pos', moveRight: 'pos.receive', title: 'Purchase orders', oneTitle: 'Purchase order', kind: 'po', party: 'vendid', partyName: 'vendname', partyLabel: 'Vendor', partyPage: 'vendors', from: 'vendor',
   price: 'cost', priceLabel: 'Cost', format: 'cost', done: 'received', doneLabel: 'Received', doneWord: 'received', verb: 'Receive', move: 'receive', now: 'Received now',
   madeName: 'Receipt', madePage: 'receipts', statuses: { '': 'All', O: 'Open', R: 'Received', X: 'Cancelled' },
   moveFields: [{ name: 'ref', label: 'Packing slip', max: 20 }],
@@ -576,11 +634,11 @@ listPage('shipments', {
 });
 pages['shipments/one'] = async ([id]) => {
   const s = await get(`/shipments/${id}`);
-  show(`Shipment ${id}`, mayChange() && !s.invoiceid && act('Invoice', () => dialog(`Invoice shipment ${id}`, {
-    about: 'It is due in 30 days.', fields: [dateField('Invoice date')], button: 'Post the invoice',
+  show(`Shipment ${id}`, [s.invoiceid > 0 && archiver('/shipments', 'shipments', s, `Shipment ${id}`), can('invoices.add') && !s.invoiceid && act('Invoice', () => dialog(`Invoice shipment ${id}`, {
+    about: `It is due in ${me.company.invdays} days.`, fields: [dateField('Invoice date')], button: 'Post the invoice',
     save: async (v) => { const made = await post(`/shipments/${id}/invoice`, v); say(`Invoice ${made.id} was posted.`); go(`#/invoices/${made.id}`); },
-  }), true),
-  facts(['Customer', h('a', { href: `#/customers/${s.custid}` }, s.custname)], ['Order', h('a', { href: `#/orders/${s.orderid}` }, String(s.orderid))],
+  }), true)],
+  archivedNote(s), facts(['Customer', h('a', { href: `#/customers/${s.custid}` }, s.custname)], ['Order', h('a', { href: `#/orders/${s.orderid}` }, String(s.orderid))],
     ['Shipped', `${s.date} by ${s.shippedby}`], ['Carrier', s.carrier], ['Tracking', s.tracking], ['Freight', money(s.freight)],
     ['Invoice', s.invoiceid ? h('a', { href: `#/invoices/${s.invoiceid}` }, String(s.invoiceid)) : 'Not yet']),
   table(s.lines, LINES('price', 'money')));
@@ -592,12 +650,12 @@ listPage('receipts', {
 });
 pages['receipts/one'] = async ([id]) => {
   const r = await get(`/receipts/${id}`);
-  show(`Receipt ${id}`, mayChange() && !r.billid && act('Enter the bill', () => dialog(`Bill for receipt ${id}`, {
+  show(`Receipt ${id}`, [r.billid > 0 && archiver('/receipts', 'receipts', r, `Receipt ${id}`), can('bills.add') && !r.billid && act('Enter the bill', () => dialog(`Bill for receipt ${id}`, {
     about: `At the costs on the order, the goods come to ${money(r.goods)}.`, button: 'Post the bill',
     fields: [{ name: 'ref', label: 'Number on their bill', max: 20 }, dateField('Bill date'), { name: 'goods', label: 'For goods', type: 'number', value: r.goods.toFixed(2) }, { name: 'freight', label: 'Freight, etc.', type: 'number' }],
     save: async (v) => { const made = await post(`/receipts/${id}/bill`, v); say(`Bill ${made.id} was posted. It is due on ${made.due}.`); go(`#/bills/${made.id}`); },
-  }), true),
-  facts(['Vendor', h('a', { href: `#/vendors/${r.vendid}` }, r.vendname)], ['Order', h('a', { href: `#/purchase-orders/${r.poid}` }, String(r.poid))],
+  }), true)],
+  archivedNote(r), facts(['Vendor', h('a', { href: `#/vendors/${r.vendid}` }, r.vendname)], ['Order', h('a', { href: `#/purchase-orders/${r.poid}` }, String(r.poid))],
     ['Received', `${r.date} by ${r.receivedby}`], ['Packing slip', r.ref], ['Goods', money(r.goods)],
     ['Bill', r.billid ? h('a', { href: `#/bills/${r.billid}` }, String(r.billid)) : 'Not yet']),
   table(r.lines, LINES('cost', 'cost')));
@@ -608,28 +666,43 @@ function owedPages(name, o) {
   listPage(name, {
     title: o.title, search: `Search by ${o.partyLabel.toLowerCase()}`, filter: { name: 'todo', options: { '': 'All', Y: 'Unpaid' } }, empty: `No ${name} to show.`,
     columns: [[o.one, 'id', 'id'], [o.partyLabel, o.partyName, 'wide'], ['Date', 'date'], ['Due', (r) => (r.late ? h('span', { class: 'late' }, `${r.due} late`) : r.due)],
-      ['Total', 'total', 'money'], ['Still owed', (r) => r.total - r.paid, 'money']],
+      ['Total', 'total', 'money'], ['Still owed', 'owed', 'money']],
   });
   pages[`${name}/one`] = async ([id]) => {
     const d = await get(`/${name}/${id}`);
-    const owed = Number((d.total - d.paid).toFixed(2));
-    show(`${o.one} ${id}`, mayChange() && owed > 0 && act(o.pay, () => dialog(`${o.pay}: ${o.one.toLowerCase()} ${id}`, {
+    const { owed } = d;
+    show(`${o.one} ${id}`, [o.more && o.more(d), !(owed > 0) && archiver(`/${name}`, name, d, `${o.one} ${id}`), can(`${name}.pay`) && owed > 0 && act(o.pay, () => dialog(`${o.pay}: ${o.one.toLowerCase()} ${id}`, {
       about: `${money(owed)} is still owed.`, button: 'Post the payment',
       fields: [{ name: 'amount', label: 'Amount', type: 'number', value: owed.toFixed(2) }, dateField('Paid on'), { name: 'ref', label: 'Reference', max: 20, hint: 'Such as a check number' }],
       save: async (v) => { await post(`/${name}/${id}/payments`, v); say('The payment was posted.'); render(); },
-    }), true),
-    facts([o.partyLabel, h('a', { href: `#/${o.partyPage}/${d[o.party]}` }, d[o.partyName])], ...o.facts(d), ['Date', d.date], ['Due', d.late ? h('span', { class: 'late' }, `${d.due} late`) : d.due],
+    }), true)],
+    archivedNote(d), facts([o.partyLabel, h('a', { href: `#/${o.partyPage}/${d[o.party]}` }, d[o.partyName])], ...o.facts(d), ['Date', d.date], ['Due', d.late ? h('span', { class: 'late' }, `${d.due} late`) : d.due],
       ['Entry', h('a', { href: `#/entries/${d.entryid}` }, String(d.entryid))], ['Posted by', d.postedby]),
     table(d.lines, LINES(o.price, o.format)),
-    h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [['Goods', d.goods], ['Freight', d.freight], d.tax !== undefined && ['Tax', d.tax], ['Total', d.total], ['Paid', d.paid]].filter(Boolean)
+    !isHidden(d.total) && h('div', { class: 'scroll' }, h('table', {}, h('tbody', {}, [['Goods', d.goods], ['Freight', d.freight], d.tax !== undefined && ['Tax', d.tax], ['Total', d.total], ['Paid', d.paid], d.credited > 0 && ['Credited', d.credited]].filter(Boolean)
       .map(([label, value]) => h('tr', {}, h('td', {}, label), h('td', { class: 'num' }, money(value))))), h('tfoot', {}, totalRow(2, 'Still owed', owed)))),
     h('h2', {}, 'Payments'),
-    table(d.payments, [['Date', 'date'], ['Amount', 'amount', 'money'], ['Reference', 'ref'], ['By', 'postedby'], ['Entry', (p) => h('a', { href: `#/entries/${p.entryid}` }, String(p.entryid))]], { empty: 'None yet.' }));
+    table(d.payments, [['Date', 'date'], ['Amount', 'amount', 'money'], ['Reference', 'ref'], ['By', 'postedby'], ['Entry', (p) => h('a', { href: `#/entries/${p.entryid}` }, String(p.entryid))]], { empty: 'None yet.' }), o.after && o.after(d));
   };
 }
 owedPages('invoices', {
   title: 'Invoices', one: 'Invoice', party: 'custid', partyName: 'custname', partyLabel: 'Customer', partyPage: 'customers', pay: 'Take a payment', price: 'price', format: 'money',
   facts: (d) => [['Order', h('a', { href: `#/orders/${d.orderid}` }, String(d.orderid))], ['Shipment', h('a', { href: `#/shipments/${d.shipid}` }, String(d.shipid))]],
+  more: (d) => can('invoices.credit') && d.active === 'Y' && d.credited < d.total && act('Credit or void', () => dialog(`Credit or void invoice ${d.id}`, {
+    about: `It comes off the ${money(d.owed)} still owed first. Anything over that is refunded. It can't be undone.`, button: 'Post the credit note',
+    fields: [{ name: 'kind', label: 'What', type: 'choice', options: { C: 'Credit part of it', V: 'Void all of it' }, value: 'C' }, dateField(), { name: 'reason', label: 'Reason', max: 40 },
+      { name: 'goods', label: 'Goods to credit', type: 'number', hint: 'For a part. Its tax is worked out' }, { name: 'freight', label: 'Freight to credit', type: 'number', hint: 'For a part' },
+      { name: 'restock', label: 'Goods came back into stock', type: 'choice', options: { N: 'No', Y: 'Yes' }, value: 'N', hint: 'Only when all of it is voided' }],
+    save: async (v) => {
+      if (v.kind === 'V') { delete v.goods; delete v.freight; }
+      await post(`/invoices/${d.id}/credit`, v);
+      say(v.kind === 'V' ? 'The invoice was voided.' : 'The credit note was posted.');
+      render();
+    },
+  })),
+  after: (d) => d.credits.length > 0 && [h('h2', {}, 'Credit notes'), table(d.credits, [['Note', 'id', 'id'], ['Date', 'date'], ['What', (c) => (c.kind === 'V' ? 'Voided' : 'Credited')], ['Reason', 'reason', 'wide'],
+    ['Amount', 'total', 'money'], ['Refunded', 'refund', 'money'], ['Back in stock', (c) => (c.restock === 'Y' ? 'Yes' : 'No')], ['By', 'postedby'],
+    ['Entry', (c) => (c.entryid ? h('a', { href: `#/entries/${c.entryid}` }, String(c.entryid)) : '')]])],
 });
 owedPages('bills', {
   title: 'Bills', one: 'Bill', party: 'vendid', partyName: 'vendname', partyLabel: 'Vendor', partyPage: 'vendors', pay: 'Pay', price: 'cost', format: 'cost',
@@ -651,7 +724,7 @@ agedPage('payables', 'What we owe', 'Vendor', 'bills');
 
 // Work orders
 listPage('work-orders', {
-  title: 'Work orders', add: ['Add a work order', '#/work-orders/new'], filter: { name: 'todo', options: { '': 'All', Y: 'Unfinished' } }, empty: 'No work orders to show.',
+  title: 'Work orders', add: ['Add a work order', '#/work-orders/new', 'work.add'], filter: { name: 'todo', options: { '': 'All', Y: 'Unfinished' } }, empty: 'No work orders to show.',
   columns: [['Order', 'id', 'id'], ['Item', 'sku'], ['Name', 'name', 'wide'], ['Quantity', 'qty', 'qty'], ['Due', 'date'], ['Made', 'doneqty', 'qty'], ['Status', status('work')]],
 });
 pages['work-orders/new'] = async () => show('Add a work order', null, h('div', { class: 'card' }, form({
@@ -669,11 +742,12 @@ pages['work-orders/one'] = async ([id]) => {
   const step = (title, about, name, fields, button, done) => () => dialog(title, {
     about, fields, button, save: async (v) => { await post(`/work-orders/${id}/${name}`, v); say(done); render(); },
   });
-  show(`Work order ${id}`, mayChange() && [
-    w.status === 'O' && act('Cancel order', () => ask(`Cancel work order ${id}?`, 'Nothing has been taken out of stock for it.', 'Cancel the order', `/work-orders/${id}/cancel`, () => { say('The order was cancelled.'); render(); })),
-    w.status === 'O' && act('Issue parts', step('Issue the parts', 'This takes all of them out of stock, or none if any is short.', 'issue', [dateField()], 'Issue', 'The parts were issued.'), true),
-    w.status === 'I' && act('Finish', step('Finish the order', 'What was made goes into stock, at the cost of the parts.', 'finish', [{ name: 'qty', label: 'How many were made', type: 'number', value: String(w.qty) }, dateField()], 'Finish', 'The order is done.'), true)],
-  facts(['Item', h('a', { href: `#/items/${w.itemid}` }, `${w.sku} ${w.name}`)], ['Quantity', qty(w.qty)], ['Due', w.date], ['Status', status('work')(w)], ['Made', qty(w.doneqty)], ['Cost of parts', money(w.cost)]),
+  show(`Work order ${id}`, [
+    ['D', 'X'].includes(w.status) && archiver('/work-orders', 'work', w, `Work order ${id}`),
+    w.status === 'O' && can('work.cancel') && act('Cancel order', () => ask(`Cancel work order ${id}?`, 'Nothing has been taken out of stock for it.', 'Cancel the order', `/work-orders/${id}/cancel`, () => { say('The order was cancelled.'); render(); })),
+    w.status === 'O' && can('work.issue') && act('Issue parts', step('Issue the parts', 'This takes all of them out of stock, or none if any is short.', 'issue', [dateField()], 'Issue', 'The parts were issued.'), true),
+    w.status === 'I' && can('work.finish') && act('Finish', step('Finish the order', 'What was made goes into stock, at the cost of the parts.', 'finish', [{ name: 'qty', label: 'How many were made', type: 'number', value: String(w.qty) }, dateField()], 'Finish', 'The order is done.'), true)],
+  archivedNote(w), facts(['Item', h('a', { href: `#/items/${w.itemid}` }, `${w.sku} ${w.name}`)], ['Quantity', qty(w.qty)], ['Due', w.date], ['Status', status('work')(w)], ['Made', qty(w.doneqty)], ['Cost of parts', money(w.cost)]),
   h('h2', {}, 'Parts'),
   table(w.parts, [['Item', 'sku'], ['Name', 'name', 'wide'], ['Needed', 'need', 'qty'],
     ['In stock', (p) => (w.status === 'O' && p.onhand < p.need ? h('span', { class: 'late' }, `${qty(p.onhand)} short`) : p.onhand), 'qty']], { link: (p) => `#/items/${p.itemid}` }));
@@ -681,17 +755,17 @@ pages['work-orders/one'] = async ([id]) => {
 
 // Accounting
 listPage('accounts', {
-  title: 'Accounts', search: 'Search by number or name', filter: ONLY_ACTIVE, add: ['Add an account', '#/accounts/new'], row: (r) => `#/accounts/${r.acctno}`,
-  columns: [['Account', 'acctno', 'id'], ['Name', 'name', 'wide'], ['Type', (r) => ACCOUNT_TYPES[r.type]], ['Active', active]],
+  title: 'Accounts', search: 'Search by number or name', add: ['Add an account', '#/accounts/new', 'accounts.add'], row: (r) => `#/accounts/${r.acctno}`,
+  columns: [['Account', 'acctno', 'id'], ['Name', 'name', 'wide'], ['Type', (r) => ACCOUNT_TYPES[r.type]]],
 });
 recordPage('accounts', {
-  what: 'an account', id: 'acctno', title: (r) => `${r.acctno} ${r.name}`,
+  what: 'an account', right: 'accounts', id: 'acctno', title: (r) => `${r.acctno} ${r.name}`,
   fields: [{ name: 'acctno', label: 'Account number', max: 4, readonly: true, hint: '1000 to 9999' }, { name: 'name', label: 'Name', max: 40 },
-    { name: 'type', label: 'Type', type: 'choice', options: ACCOUNT_TYPES, value: 'X' }, ACTIVE_FIELD],
+    { name: 'type', label: 'Type', type: 'choice', options: ACCOUNT_TYPES, value: 'X' }],
   extra: async (r) => ({ buttons: link('Its entries', `#/entries?account=${r.acctno}`) }),
 });
 listPage('entries', {
-  title: 'Journal entries', add: ['Add an entry', '#/entries/new'], empty: 'No entries to show.',
+  title: 'Journal entries', add: ['Add an entry', '#/entries/new', 'entries.add'], empty: 'No entries to show.',
   columns: [['Entry', 'id', 'id'], ['Date', 'date'], ['Description', 'descr', 'wide'], ['From', (r) => (r.source === 'MANUAL' ? 'By hand' : r.source[0] + r.source.slice(1).toLowerCase())],
     ['Amount', 'total', 'money'], ['', (r) => (r.reversedby ? tag('Reversed') : r.reverses ? tag('Reversal') : '')]],
 });
@@ -709,13 +783,13 @@ pages['entries/new'] = async () => {
 pages['entries/one'] = async ([id]) => {
   const e = await get(`/entries/${id}`);
   const other = (n) => h('a', { href: `#/entries/${n}` }, String(n));
-  show(`Journal entry ${id}`, mayChange() && e.source === 'MANUAL' && !e.reversedby && !e.reverses && act('Reverse', () => dialog(`Reverse entry ${id}`, {
+  show(`Journal entry ${id}`, [archiver('/entries', 'entries', e, `Entry ${id}`), can('entries.reverse') && e.source === 'MANUAL' && !e.reversedby && !e.reverses && act('Reverse', () => dialog(`Reverse entry ${id}`, {
     about: 'This posts its opposite. A posted entry can\'t be changed or removed.', fields: [dateField()], button: 'Reverse',
     save: async (v) => { const made = await post(`/entries/${id}/reverse`, v); say(`Entry ${made.id} reverses entry ${id}.`); go(`#/entries/${made.id}`); },
-  })),
-  facts(['Date', e.date], ['Description', e.descr], ['Posted by', e.postedby], e.reverses && ['Reverses', other(e.reverses)], e.reversedby && ['Reversed by', other(e.reversedby)]),
-  table(e.lines, [['Account', 'acctno', 'id'], ['Name', 'name', 'wide'], ['Debit', (l) => (l.amount > 0 ? l.amount : ''), 'money'], ['Credit', (l) => (l.amount < 0 ? -l.amount : ''), 'money']], {
-    link: (l) => `#/entries?account=${l.acctno}`, foot: h('tr', {}, h('td', { colspan: 2 }, 'Total'), h('td', { class: 'num' }, money(e.total)), h('td', { class: 'num' }, money(e.total))),
+  }))],
+  archivedNote(e), facts(['Date', e.date], ['Description', e.descr], ['Posted by', e.postedby], e.reverses && ['Reverses', other(e.reverses)], e.reversedby && ['Reversed by', other(e.reversedby)]),
+  table(e.lines, [['Account', 'acctno', 'id'], ['Name', 'name', 'wide'], ['Debit', (l) => (l.amount > 0 ? l.amount : isHidden(l.amount) ? undefined : ''), 'money'], ['Credit', (l) => (l.amount < 0 ? -l.amount : isHidden(l.amount) ? undefined : ''), 'money']], {
+    link: (l) => `#/entries?account=${l.acctno}`, foot: !isHidden(e.total) && h('tr', {}, h('td', { colspan: 2 }, 'Total'), h('td', { class: 'num' }, money(e.total)), h('td', { class: 'num' }, money(e.total))),
   }));
 };
 pages.balances = async (_, query) => {
@@ -731,12 +805,13 @@ pages.balances = async (_, query) => {
 
 // Users
 listPage('users', {
-  title: 'Users', add: ['Add a user', '#/users/new', isAdmin],
-  columns: [['User name', 'username'], ['Name', 'name', 'wide'], ['Role', (r) => ROLES[r.role]], ['IBM i user', 'ibmiuser'], ['Web password', (r) => (r.web === 'Y' ? 'Set' : 'Not set')], ['Active', active]],
+  title: 'Users', archived: false, add: ['Add a user', '#/users/new', 'admin'],
+  columns: [['User name', 'username'], ['Name', 'name', 'wide'], ['Roles', 'rolenames', 'wide'], ['IBM i user', 'ibmiuser'], ['Web password', (r) => (r.web === 'Y' ? 'Set' : 'Not set')], ['Active', active]],
 });
 recordPage('users', {
-  what: 'a user', may: isAdmin, fields: [{ name: 'username', label: 'User name', max: 30 }, { name: 'name', label: 'Name', max: 40 },
-    { name: 'role', label: 'Role', type: 'choice', options: ROLES, value: 'U' }, { name: 'ibmiuser', label: 'IBM i user', max: 10, hint: 'Lets them use the 5250 screens' }, ACTIVE_FIELD],
+  what: 'a user', fields: async () => [{ name: 'username', label: 'User name', max: 30 }, { name: 'name', label: 'Name', max: 40 },
+    { name: 'ibmiuser', label: 'IBM i user', max: 10, hint: 'Lets them use the 5250 screens' }, ACTIVE_FIELD,
+    { name: 'roles', label: 'Roles', type: 'ticks', hint: 'What they allow adds up.', options: (await get('/roles')).filter((r) => r.active === 'Y').map((r) => ({ value: r.id, label: r.name, about: r.about })) }],
   extra: async (u) => ({
     buttons: u.active === 'Y' && act('Make a web password code', async () => {
       try {
@@ -751,13 +826,59 @@ recordPage('users', {
   }),
 });
 
+// Roles
+listPage('roles', {
+  title: 'Roles', archived: false, add: ['Add a role', '#/roles/new', 'admin'],
+  columns: [['Role', 'name'], ['What it is for', 'about', 'wide'], ['Active', active]],
+});
+recordPage('roles', {
+  what: 'a role', may: (r) => r.isadmin !== 'Y', fields: async () => [
+    { name: 'name', label: 'Role', max: 30 }, { name: 'about', label: 'What it is for', max: 60 }, ACTIVE_FIELD,
+    { name: 'rights', label: 'What it allows', type: 'ticks', hint: 'What a right needs is added when you save. Without the amounts at the end, those are left out of everything.',
+      options: (await get('/rights')).map((r) => ({ value: r.code, label: r.name, group: r.area })) }],
+  extra: async (r) => ({ before: r.isadmin === 'Y' && h('p', { class: 'note' }, 'The administrator role always has every right, and can\'t be changed.') }),
+});
+
+// Company settings
+pages.settings = async () => {
+  const s = await get('/settings');
+  const fields = [
+    { name: 'name', label: 'Company name', max: 40 }, { name: 'address', label: 'Address', max: 40 }, { name: 'city', label: 'City', max: 30 },
+    { name: 'region', label: 'State', max: 20 }, { name: 'postcode', label: 'Postal code', max: 12 }, { name: 'phone', label: 'Phone', max: 20 },
+    { name: 'email', label: 'Email', max: 60 }, { name: 'taxno', label: 'Tax number', max: 20 },
+    { name: 'invdays', label: 'Invoices are due in, days', type: 'number' }, { name: 'taxrate', label: 'Tax rate for new customers, %', type: 'number' },
+    { name: 'creditlim', label: 'Credit limit for new customers', type: 'number' }, { name: 'terms', label: 'Days to pay new vendors', type: 'number' }];
+  const about = facts(['Library', s.library], s.changedby && ['Last changed', `${s.changed.slice(0, 10)} by ${s.changedby}`]);
+  if (!can('settings.change')) {
+    show('Company settings', null, about, facts(...fields.map((f) => [f.label, String(s[f.name])])),
+      h('h2', {}, 'Accounts Keel posts to'), table(s.accounts, [['For', 'name', 'wide'], ['Account', 'acctno', 'id'], ['Name', 'acctname', 'wide']]));
+    return;
+  }
+  const inputs = s.accounts.map((a) => pick('account', { id: a.acctno, text: String(a.acctno) }, { label: a.name, onpick: (row) => { inputs[s.accounts.indexOf(a)].about.textContent = row.name; } }));
+  const rows = s.accounts.map((a, i) => {
+    inputs[i].about = h('td', { class: 'wide muted' }, a.acctname);
+    return h('tr', { 'data-used': '' }, h('td', { class: 'wide' }, a.name), h('td', { class: 'what' }, inputs[i]), inputs[i].about);
+  });
+  show('Company settings', null, about, h('div', { class: 'card' }, form({
+    fields, values: s,
+    more: [h('h2', {}, 'Accounts Keel posts to'), h('div', { class: 'scroll' }, h('table', { class: 'edit' }, h('thead', {}, h('tr', {}, h('th', {}, 'For'), h('th', {}, 'Account'), h('th', {}, 'Name'))), h('tbody', {}, rows)))],
+    save: async (values) => {
+      for (const f of fields) if (f.type === 'number' && values[f.name] === '') values[f.name] = 0;
+      await put('/settings', { ...values, accounts: s.accounts.map((a, i) => ({ code: a.code, acctno: inputs[i].input.value.trim() })), changed: s.changed });
+      me = await get('/session');
+      say('The settings were saved.');
+      render();
+    },
+  })));
+};
+
 // Your account
 pages.account = async () => {
   const tokens = await get('/tokens');
   show(me.name, null,
-    facts(['User name', me.username], ['Role', ROLES[me.role]]),
+    facts(['User name', me.username], ['Roles', me.roles.join(', ') || 'None yet']),
     h('p', { class: 'muted' }, 'To change your web password, ask an administrator for a code, then use it on the sign-in page.'),
-    h('div', { class: 'head' }, h('h2', {}, 'Tokens for programs'), act('Make a token', () => dialog('Make a token', {
+    h('div', { class: 'head' }, h('h2', {}, 'Tokens for programs'), can('tokens.make') && act('Make a token', () => dialog('Make a token', {
       about: 'A program that has it can do whatever you can in Keel, for 180 days.', fields: [{ name: 'name', label: 'What it is for', max: 40 }], button: 'Make it',
       save: async (v) => {
         const { token } = await post('/tokens', v);

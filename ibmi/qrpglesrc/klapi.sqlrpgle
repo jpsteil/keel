@@ -8,6 +8,8 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLCUST_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
@@ -18,7 +20,9 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLPUR_H
 /copy QRPGLESRC,KLBILL_H
 
+// Only a role's rights may take more than 40
 dcl-c MAX_LINES 40;
+dcl-c MAX_ROWS  100;
 
 dcl-s js    varchar(16000);
 dcl-s madeId int(10);
@@ -42,8 +46,9 @@ dcl-ds req qualified;
 end-ds;
 
 // Their lines.  Code is an item or an account, and amount a price, a
-// cost, or a debit (above 0) or credit
-dcl-ds rows qualified dim(40);
+// cost, or a debit (above 0) or credit.  For a role, code is a right; for
+// a user, a role's number; for settings, a setting, and qty the account
+dcl-ds rows qualified dim(100);
   code   varchar(20);
   qty    packed(13: 4);
   amount packed(15: 4);
@@ -103,8 +108,6 @@ dcl-proc doIt;
       return vendSave();
     when action = 'item.save';
       return itemSave();
-    when action = 'user.save';
-      return userSave();
     when action = 'acct.add';
       return acctSave(*on);
     when action = 'acct.save';
@@ -116,8 +119,21 @@ dcl-proc doIt;
     return result;
   endif;
   madeId = req.id;
+  if rowCount > MAX_LINES and action <> 'role.save';
+    return problem('': 'There can be up to 40 lines.');
+  endif;
 
   select;
+    when action = 'user.save';
+      return userSave();
+    when action = 'role.save';
+      return roleSave();
+    when action = 'set.save';
+      return setSave();
+    when action = 'arch.set';
+      return arch_set(%trim(req.descr): req.id: (req.kind = 'A'));
+    when action = 'inv.credit';
+      return invCredit();
     when action = 'user.code';
       return userCode();
     when action = 'item.stock';
@@ -222,9 +238,9 @@ dcl-proc readRequest;
       return problem('': 'Could not read the lines.');
     elseif sqlcode = 100;
       leave;
-    elseif rowCount = MAX_LINES;
+    elseif rowCount = MAX_ROWS;
       exec sql close linelist;
-      return problem('': 'There can be up to 40 lines.');
+      return problem('': 'That is too many lines.');
     endif;
     rowCount += 1;
     rows(rowCount) = row;
@@ -334,23 +350,113 @@ dcl-proc userSave;
   dcl-pi *n likeds(result_t) end-pi;
   dcl-ds one    likeds(user_t);
   dcl-ds result likeds(result_t);
+  dcl-s roleIds int(10) dim(50);
+  dcl-s i       int(10);
 
   exec sql
-    select t.id, t.username, t.name, t.role, t.ibmiuser, t.active, '',
-           timestamp(t.changed)
+    select t.id, t.username, t.name, t.ibmiuser, t.active, '',
+           timestamp(t.changed), ''
       into :one
       from json_table(:js, 'lax $' columns(
              id        integer       path 'lax $.id',
              username  varchar(30)   path 'lax $.username',
              name      varchar(40)   path 'lax $.name',
-             role      char(1)       path 'lax $.role',
              ibmiuser  varchar(10)   path 'lax $.ibmiuser',
              active    char(1)       path 'lax $.active',
              changed   varchar(26)   path 'lax $.changed')) as t;
   if sqlcode <> 0;
     return sqlProblem('read the user');
   endif;
-  result = user_save(one);
+  for i = 1 to rowCount;
+    roleIds(i) = %int(rows(i).code);
+  endfor;
+  result = user_save(one: roleIds: rowCount);
+  madeId = one.id;
+  return result;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc roleSave;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds one    likeds(role_t);
+  dcl-ds result likeds(result_t);
+  dcl-s codes varchar(20) dim(100);
+  dcl-s i     int(10);
+
+  exec sql
+    select t.id, t.name, t.about, 'N', t.active, '', timestamp(t.changed)
+      into :one
+      from json_table(:js, 'lax $' columns(
+             id        integer       path 'lax $.id',
+             name      varchar(30)   path 'lax $.name',
+             about     varchar(60)   path 'lax $.about',
+             active    char(1)       path 'lax $.active',
+             changed   varchar(26)   path 'lax $.changed')) as t;
+  if sqlcode <> 0;
+    return sqlProblem('read the role');
+  endif;
+  for i = 1 to rowCount;
+    codes(i) = rows(i).code;
+  endfor;
+  result = role_save(one: codes: rowCount);
+  madeId = one.id;
+  return result;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc setSave;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds one   likeds(settings_t);
+  dcl-ds accts likeds(setacct_t) dim(20);
+  dcl-s i int(10);
+
+  exec sql
+    select t.name, t.address, t.city, t.region, t.postcode, t.phone,
+           t.email, t.taxno, t.invdays, t.taxrate, t.creditlim, t.terms,
+           '', timestamp(t.changed), ''
+      into :one
+      from json_table(:js, 'lax $' columns(
+             name      varchar(40)   path 'lax $.name',
+             address   varchar(40)   path 'lax $.address',
+             city      varchar(30)   path 'lax $.city',
+             region    varchar(20)   path 'lax $.region',
+             postcode  varchar(12)   path 'lax $.postcode',
+             phone     varchar(20)   path 'lax $.phone',
+             email     varchar(60)   path 'lax $.email',
+             taxno     varchar(20)   path 'lax $.taxno',
+             invdays   integer       path 'lax $.invdays',
+             taxrate   decimal(5,3)  path 'lax $.taxrate',
+             creditlim decimal(11,2) path 'lax $.creditlim',
+             terms     integer       path 'lax $.terms',
+             changed   varchar(26)   path 'lax $.changed')) as t;
+  if sqlcode <> 0;
+    return sqlProblem('read the settings');
+  elseif rowCount > MAX_SETACCTS;
+    return problem('': 'That is too many accounts.');
+  endif;
+  clear accts;
+  for i = 1 to rowCount;
+    accts(i).code = rows(i).code;
+    accts(i).acctno = rows(i).qty;
+  endfor;
+  return set_save(one: accts: rowCount);
+end-proc;
+
+// Sku is Y if the goods come back into stock
+dcl-proc invCredit;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds one    likeds(credit_t);
+  dcl-ds result likeds(result_t);
+
+  clear one;
+  one.invid = req.id;
+  one.kind = req.kind;
+  one.creddate = req.day;
+  one.reason = req.descr;
+  one.goods = req.amount;
+  one.freight = req.freight;
+  one.restock = req.sku;
+  result = inv_credit(one);
   madeId = one.id;
   return result;
 end-proc;

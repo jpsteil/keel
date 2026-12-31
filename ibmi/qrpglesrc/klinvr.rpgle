@@ -9,12 +9,14 @@ dcl-f KLINVD workstn extdesc('KLINVD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLINV_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   toggle    ind pos(7);
   doIt      ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -25,6 +27,11 @@ dcl-ds ind len(99) qualified;
   isError   ind pos(61);
   badAmount ind pos(70);
   badDate   ind pos(71);
+  badCredit ind pos(70) dim(6);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -37,12 +44,17 @@ dcl-s rowCount int(10);
 dcl-s loaded   varchar(40);
 dcl-s unpaid   ind inz(*on);
 dcl-s message  varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed   ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -60,7 +72,11 @@ dow not ind.exit;
     TOPREC = CSRRRN;
   endif;
 
-  if ind.toggle;
+  if ind.archives;
+    archived = not archived;
+    TOPREC = 1;
+    loadList();
+  elseif ind.toggle;
     unpaid = not unpaid;
     TOPREC = 1;
     loadList();
@@ -86,11 +102,12 @@ dcl-proc loadList;
   rowCount = 0;
   loaded = %trim(CSEARCH);
   CTITLE = 'Keel - Invoices';
-  if unpaid;
+  if unpaid and not archived;
     CTITLE = 'Keel - Unpaid invoices';
   endif;
 
-  result = inv_listOpen(loaded: unpaid);
+  archivedNote();
+  result = inv_listOpen(loaded: unpaid and not archived: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -127,8 +144,8 @@ dcl-proc fillRow;
   SCUST = inv.custname;
   SDUE = %char(inv.duedate: *iso);
   STOTAL = inv.total;
-  SOWED = inv.total - inv.paid;
-  ind.late = (inv.paid < inv.total and inv.duedate < %date());
+  SOWED = inv.total - inv.paid - inv.credited;
+  ind.late = (SOWED > 0 and inv.duedate < %date());
 end-proc;
 
 // ---------------------------------------------------------------
@@ -138,7 +155,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn IVSFL;
-    ind.badOption = (%check(' 58': SOPT) > 0);
+    ind.badOption = (%check(' 3589': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -156,7 +173,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 5 or 8.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -175,7 +192,13 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    showInvoice(SID: (SOPT = '8'));
+    if SOPT = '3';
+      archiveOne('invoices': SID);
+    elseif SOPT = '9';
+      creditInvoice(SID);
+    else;
+      showInvoice(SID: (SOPT = '8'));
+    endif;
     if ind.exit;
       return;
     endif;
@@ -198,10 +221,10 @@ dcl-proc showInvoice;
 
   result = inv_get(id: inv);
   if result.ok and paying;
-    result = user_may('C');
-    if result.ok and inv.paid >= inv.total;
+    result = user_may('invoices.pay');
+    if result.ok and inv.paid + inv.credited >= inv.total;
       result.ok = *off;
-      result.message = 'Invoice ' + %char(id) + ' is paid in full.';
+      result.message = 'Invoice ' + %char(id) + ' has nothing left to pay.';
     endif;
   endif;
   if not result.ok;
@@ -228,7 +251,8 @@ dcl-proc showInvoice;
   PTAX = inv.tax;
   PTOTAL = inv.total;
   PPAID = inv.paid;
-  POWED = inv.total - inv.paid;
+  PCRED = inv.credited;
+  POWED = inv.total - inv.paid - inv.credited;
   PAMOUNT = 0;
   if POWED <= 999999999.99;
     PAMOUNT = POWED;
@@ -278,3 +302,92 @@ dcl-proc showInvoice;
     ind.badDate   = (result.field = 'paydate');
   enddo;
 end-proc;
+
+// ---------------------------------------------------------------
+// Take back all of an invoice, or part of it
+// ---------------------------------------------------------------
+dcl-proc creditInvoice;
+  dcl-pi *n;
+    id int(10) const;
+  end-pi;
+  dcl-ds credit likeds(credit_t);
+
+  result = user_may('invoices.credit');
+  if result.ok;
+    result = inv_get(id: inv);
+  endif;
+  if result.ok and inv.credited >= inv.total;
+    result.ok = *off;
+    result.message = 'All of invoice ' + %char(id) + ' is credited already.';
+  endif;
+  if not result.ok;
+    message = result.message;
+    failed = *on;
+    return;
+  endif;
+
+  CTITLE2 = 'Keel - Credit invoice ' + %char(id);
+  CCUST = inv.custname;
+  CTOT = inv.total;
+  CPAID = inv.paid;
+  CCRED = inv.credited;
+  CKIND = '';                      // so that nobody voids it by mistake
+  CDATE = %char(%date(): *iso);
+  CREASON = '';
+  CGOODS = 0;
+  CFREIGHT = 0;
+  CBACK = 'N';
+  CMSG = 'This can''t be undone. Press F10 to post it.';
+  ind.isError = *off;
+  ind.badCredit = *off;
+
+  dow *on;
+    exfmt CRPNL;
+    if ind.exit;
+      return;
+    endif;
+    if ind.cancel;
+      message = 'Nothing was posted.';
+      return;
+    endif;
+    if not ind.doIt;
+      iter;
+    endif;
+
+    test(de) *iso CDATE;
+    if %error;
+      result.ok = *off;
+      result.field = 'creddate';
+      result.message = 'Type a date as YYYY-MM-DD.';
+    else;
+      clear credit;
+      credit.invid = id;
+      credit.kind = CKIND;
+      credit.creddate = %date(CDATE: *iso);
+      credit.reason = %trim(CREASON);
+      credit.goods = CGOODS;
+      credit.freight = CFREIGHT;
+      credit.restock = CBACK;
+      result = inv_credit(credit);
+      if result.ok;
+        message = 'Credit note ' + %char(credit.id) + ' was posted for '
+                + %char(credit.total);
+        if credit.refund > 0;
+          message += ', with ' + %char(credit.refund) + ' to pay back';
+        endif;
+        message += '.';
+        return;
+      endif;
+    endif;
+    CMSG = result.message;
+    ind.isError = *on;
+    ind.badCredit(1) = (result.field = 'kind');
+    ind.badCredit(2) = (result.field = 'creddate');
+    ind.badCredit(3) = (result.field = 'reason');
+    ind.badCredit(4) = (result.field = 'goods');
+    ind.badCredit(5) = (result.field = 'freight');
+    ind.badCredit(6) = (result.field = 'restock');
+  enddo;
+end-proc;
+
+/copy QRPGLESRC,KLARCH_C

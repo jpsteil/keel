@@ -10,6 +10,7 @@ dcl-f KLORDRD workstn extdesc('KLORDRD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLORDR_H
 
@@ -20,12 +21,19 @@ dcl-pr pick extpgm('KLPICKR');
   code   varchar(20);
 end-pr;
 
+dcl-pr picking extpgm('KLPKLR');
+  id      int(10) const;
+  message varchar(76);
+  ok      ind;
+end-pr;
+
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   prompt    ind pos(4);
   addNew    ind pos(6);
   toggle    ind pos(7);
   doIt      ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -49,6 +57,10 @@ dcl-ds ind len(99) qualified;
   badDate   ind pos(71);
   badShDate ind pos(72);
   badFrt    ind pos(73);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -67,12 +79,17 @@ dcl-s badRow    int(10);
 dcl-s loaded    varchar(40);
 dcl-s only      char(1) inz(' ');
 dcl-s message   varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed    ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -91,6 +108,10 @@ dow not ind.exit;
   endif;
 
   select;
+    when ind.archives;
+      archived = not archived;
+      TOPREC = 1;
+      loadList();
     when ind.addNew;
       showOrder('A': 0);
       if not ind.exit;
@@ -130,7 +151,8 @@ dcl-proc loadList;
     CTITLE = 'Keel - Open sales orders';
   endif;
 
-  result = order_listOpen(loaded: only);
+  archivedNote();
+  result = order_listOpen(loaded: only: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -189,7 +211,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ORSFL;
-    ind.badOption = (%check(' 24567': SOPT) > 0);
+    ind.badOption = (%check(' 2345678': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -225,6 +247,10 @@ dcl-proc processOptions;
     didOne = *on;
     TOPREC = rrn;
     select;
+      when SOPT = '3';
+        archiveOne('orders': SID);
+      when SOPT = '8';
+        printPicking(SID);
       when SOPT = '2';
         showOrder('C': SID);
       when SOPT = '4';
@@ -250,6 +276,17 @@ dcl-proc processOptions;
 end-proc;
 
 // ---------------------------------------------------------------
+dcl-proc printPicking;
+  dcl-pi *n;
+    id int(10) const;
+  end-pi;
+  dcl-s done ind;
+
+  picking(id: message: done);
+  failed = not done;
+end-proc;
+
+// ---------------------------------------------------------------
 dcl-proc fail;
   dcl-pi *n;
     why varchar(76) const;
@@ -270,13 +307,18 @@ dcl-proc showOrder;
   dcl-s typing ind;
 
   typing = (mode = 'A' or mode = 'C');
-  if mode = 'R';
-    result = user_may('A');
-  elseif mode = 'V';
-    result = user_may('V');
-  else;
-    result = user_may('C');
-  endif;
+  select;
+    when mode = 'A';
+      result = user_may('orders.add');
+    when mode = 'C';
+      result = user_may('orders.change');
+    when mode = 'X';
+      result = user_may('orders.cancel');
+    when mode = 'R';
+      result = user_may('orders.release');
+    other;
+      result = user_may('orders.see');
+  endsl;
   if not result.ok;
     fail(result.message);
     return;
@@ -586,7 +628,7 @@ dcl-proc shipOrder;
   dcl-ds ship likeds(ship_t);
   dcl-s qtys packed(13: 3) dim(40);
 
-  result = user_may('C');
+  result = user_may('orders.ship');
   if result.ok;
     result = order_get(id: order: lines: lineCount);
   endif;
@@ -594,8 +636,8 @@ dcl-proc shipOrder;
     fail(result.message);
     return;
   elseif order.status = 'H';
-    fail('Order ' + %char(id) + ' is on hold. An administrator can '
-       + 'release it.');
+    fail('Order ' + %char(id) + ' is on hold. It has to be released '
+       + 'first.');
     return;
   elseif order.status <> 'O';
     fail('Only an open order can be shipped.');
@@ -686,3 +728,5 @@ dcl-proc shipOrder;
     ind.badShip = *off;
   enddo;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

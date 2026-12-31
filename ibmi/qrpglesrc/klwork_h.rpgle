@@ -76,6 +76,7 @@ end-pr;
 // Newest first.  Unfinished leaves out done and cancelled ones
 dcl-pr work_listOpen likeds(result_t);
   unfinished ind value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr work_listNext ind;

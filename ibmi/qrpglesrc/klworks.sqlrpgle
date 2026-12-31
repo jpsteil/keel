@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLWORK_H
@@ -11,6 +12,8 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 dcl-ds rec likeds(work_t);
 dcl-ds prt likeds(part_t);
 dcl-s wantAll char(1);
+dcl-s seeCost ind;
+dcl-s wantLive char(1);
 
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -24,7 +27,7 @@ dcl-proc bom_get export;
   dcl-ds result likeds(result_t);
 
   count = 0;
-  result = user_may('V');
+  result = user_may('items.see');
   if not result.ok;
     return result;
   endif;
@@ -34,7 +37,7 @@ dcl-proc bom_get export;
       from klbom b
       join klitem i on i.id = b.partid
       join klstock s on s.itemid = b.partid
-     where b.itemid = :itemid
+     where b.itemid = :itemid and b.active = 'Y'
      order by i.sku
      for read only
      with nc;
@@ -73,7 +76,7 @@ dcl-proc bom_save export;
   dcl-s i int(10);
   dcl-s j int(10);
 
-  result = user_may('C');
+  result = user_may('items.parts');
   if not result.ok;
     return result;
   elseif count < 0 or count > WORK_MAXPARTS;
@@ -145,14 +148,20 @@ dcl-proc writeBom;
   if sqlcode < 0;
     return sqlProblem('lock the item');
   endif;
-  exec sql delete from klbom where itemid = :itemid;
+  // The old parts stay, archived
+  exec sql update klbom set active = 'N' where itemid = :itemid;
   if sqlcode < 0;
     return sqlProblem('replace the parts list');
   endif;
   for i = 1 to count;
     prt = parts(i);
-    exec sql insert into klbom (itemid, partid, qty)
-             values (:itemid, :prt.itemid, :prt.qty);
+    exec sql merge into klbom b
+             using (values (:itemid, :prt.itemid, :prt.qty))
+                   as n (itemid, partid, qty)
+                on b.itemid = n.itemid and b.partid = n.partid
+              when matched then update set qty = n.qty, active = 'Y'
+              when not matched then insert (itemid, partid, qty)
+                   values (n.itemid, n.partid, n.qty);
     if sqlcode < 0;
       return sqlProblem('save the parts');
     endif;
@@ -160,11 +169,13 @@ dcl-proc writeBom;
 
   // Follow the parts of the parts, to see if they lead back here
   exec sql with parts_of (partid, depth) as (
-             select partid, 1 from klbom where itemid = :itemid
+             select partid, 1 from klbom
+              where itemid = :itemid and active = 'Y'
              union all
              select b.partid, p.depth + 1
                from parts_of p, klbom b
-              where b.itemid = p.partid and p.depth < 20
+              where b.itemid = p.partid and b.active = 'Y'
+                and p.depth < 20
                 and p.partid <> :itemid)
            select count(*) into :loops from parts_of
             where partid = :itemid or depth >= 20;
@@ -188,11 +199,27 @@ dcl-proc work_get export;
   dcl-ds result likeds(result_t);
 
   count = 0;
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('work.see');
+  if result.ok;
+    result = readWork(id: work: parts: count);
   endif;
+  if result.ok and not user_can('money.cost');
+    work.cost = 0;
+  endif;
+  return result;
+end-proc;
 
+// Without the right or the hiding, for use in here
+dcl-proc readWork;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    work  likeds(work_t);
+    parts likeds(part_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
   exec sql select w.id, w.itemid, i.sku, i.name, w.qty, w.duedate,
                   w.status, w.doneqty, w.cost, w.changedby, w.changed
              into :rec
@@ -248,7 +275,7 @@ dcl-proc work_add export;
   dcl-ds item   likeds(item_t);
   dcl-s made int(10);
 
-  result = user_may('C');
+  result = user_may('work.add');
   if not result.ok;
     return result;
   endif;
@@ -277,7 +304,7 @@ dcl-proc work_add export;
   else;
     exec sql insert into klworkpt (workid, partid, need)
              select :rec.id, partid, dec(round(qty * :rec.qty, 3), 13, 3)
-               from klbom where itemid = :rec.itemid;
+               from klbom where itemid = :rec.itemid and active = 'Y';
     made = sqlerrd(3);
     if sqlcode < 0;
       result = sqlProblem('copy the parts list');
@@ -307,7 +334,7 @@ dcl-proc work_issue export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('work.issue');
   if not result.ok;
     return result;
   endif;
@@ -347,7 +374,7 @@ dcl-proc issueParts;
   elseif sqlcode < 0;
     return sqlProblem('lock the work order');
   endif;
-  result = work_get(id: work: parts: count);
+  result = readWork(id: work: parts: count);
   if not result.ok;
     return result;
   endif;
@@ -358,7 +385,7 @@ dcl-proc issueParts;
     endif;
     value = 0;
     result = item_move(parts(i).itemid: 'I': -parts(i).need: value:
-                       movedate: 'Work order ' + %char(id): ACCT_WIP);
+                       movedate: 'Work order ' + %char(id): set_acct('WIP'));
     if not result.ok;
       return result;
     endif;
@@ -380,7 +407,7 @@ dcl-proc work_finish export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('work.finish');
   if not result.ok;
     return result;
   elseif qty <= 0;
@@ -423,13 +450,13 @@ dcl-proc finishWork;
   elseif sqlcode < 0;
     return sqlProblem('lock the work order');
   endif;
-  result = work_get(id: work: parts: count);
+  result = readWork(id: work: parts: count);
   if not result.ok;
     return result;
   endif;
   value = work.cost;
   return item_move(work.itemid: 'P': qty: value: movedate:
-                   'Work order ' + %char(id): ACCT_WIP);
+                   'Work order ' + %char(id): set_acct('WIP'));
 end-proc;
 
 // ---------------------------------------------------------------
@@ -440,7 +467,7 @@ dcl-proc work_cancel export;
   dcl-ds result likeds(result_t);
   dcl-s who varchar(30);
 
-  result = user_may('C');
+  result = user_may('work.cancel');
   if not result.ok;
     return result;
   endif;
@@ -460,12 +487,20 @@ end-proc;
 dcl-proc work_listOpen export;
   dcl-pi *n likeds(result_t);
     unfinished ind value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('work.see');
   if not result.ok;
     return result;
+  endif;
+  seeCost = user_can('money.cost');
+  wantLive = 'Y';
+  if %parms >= 2;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wantAll = 'Y';
   if unfinished;
@@ -477,7 +512,8 @@ dcl-proc work_listOpen export;
            w.status, w.doneqty, w.cost, w.changedby, w.changed
       from klwork w
       join klitem i on i.id = w.itemid
-     where :wantAll = 'Y' or w.status in ('O', 'I')
+     where w.active = :wantLive
+       and (:wantAll = 'Y' or w.status in ('O', 'I'))
      order by w.id desc
      for read only
      with nc;
@@ -500,6 +536,9 @@ dcl-proc work_listNext export;
     return *off;
   endif;
   work = rec;
+  if not seeCost;
+    work.cost = 0;
+  endif;
   return *on;
 end-proc;
 

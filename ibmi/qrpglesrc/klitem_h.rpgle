@@ -47,10 +47,11 @@ dcl-pr item_save likeds(result_t);
   item likeds(item_t);
 end-pr;
 
-// Only: blank=all, A=active, L=low on stock
+// Only: blank=all, L=low on stock
 dcl-pr item_listOpen likeds(result_t);
   search varchar(40) const;
   only   char(1) value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr item_listNext ind;
@@ -60,7 +61,8 @@ end-pr;
 dcl-pr item_listClose end-pr;
 
 // Receive bought goods (kind R), or adjust stock up or down (kind A).
-// A unit cost of 0 when adjusting up means the average cost
+// A unit cost of 0 when adjusting up means the average cost, and also when
+// receiving, for someone who can't see costs
 dcl-pr item_stock likeds(result_t);
   id       int(10) value;
   kind     char(1) value;

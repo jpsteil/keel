@@ -9,11 +9,14 @@ dcl-f KLCUSTD workstn extdesc('KLCUSTD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLCUST_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   add       ind pos(6);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -28,23 +31,33 @@ dcl-ds ind len(99) qualified;
   badLimit  ind pos(72);
   badTax    ind pos(73);
   badActive ind pos(74);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
 
 dcl-ds cust   likeds(customer_t);
 dcl-ds result likeds(result_t);
+dcl-ds company likeds(settings_t);
 
 dcl-s rrn        int(10);
 dcl-s rowCount   int(10);
 dcl-s lastSearch like(SRCHNM);
 dcl-s message    varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed     ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -64,7 +77,11 @@ dow not ind.exit;
     TOPREC = CSRRRN;
   endif;
 
-  if ind.add;
+  if ind.archives;
+    archived = not archived;
+    TOPREC = 1;
+    loadList();
+  elseif ind.add;
     showCustomer('A': 0);
     if not ind.exit;
       loadList();
@@ -92,7 +109,8 @@ dcl-proc loadList;
   rowCount = 0;
   lastSearch = SRCHNM;
 
-  result = cust_listOpen(%trim(SRCHNM));
+  archivedNote();
+  result = cust_listOpen(%trim(SRCHNM): archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -145,7 +163,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn CUSFL;
-    ind.badOption = not (SOPT = '' or SOPT = '2' or SOPT = '5');
+    ind.badOption = not (SOPT = '' or SOPT = '3' or SOPT = '2' or SOPT = '5');
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -163,7 +181,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 2 or 5.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -182,7 +200,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '2';
+    if SOPT = '3';
+      archiveOne('customers': SID);
+    elseif SOPT = '2';
       showCustomer('C': SID);
     else;
       showCustomer('V': SID);
@@ -210,7 +230,10 @@ dcl-proc showCustomer;
   end-pi;
 
   if mode <> 'V';
-    result = user_may('C');
+    result = user_may('customers.change');
+    if mode = 'A';
+      result = user_may('customers.add');
+    endif;
     if not result.ok;
       message = result.message;
       failed = *on;
@@ -220,6 +243,14 @@ dcl-proc showCustomer;
 
   clear cust;
   cust.active = 'Y';
+  if mode = 'A';
+    result = set_get(company);
+    cust.creditlim = company.creditlim;
+    cust.taxrate = company.taxrate;
+    if ind.hideCredit;
+      cust.creditlim = 0;
+    endif;
+  endif;
   if mode <> 'A';
     result = cust_get(id: cust);
     if not result.ok;
@@ -311,3 +342,5 @@ dcl-proc showCustomer;
     message = cust.name + ' was changed.';
   endif;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

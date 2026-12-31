@@ -1,0 +1,7 @@
+/* Add new names at the end, never in the middle */
+STRPGMEXP  PGMLVL(*CURRENT) SIGNATURE('KLSETS')
+  EXPORT     SYMBOL('SET_GET')
+  EXPORT     SYMBOL('SET_SAVE')
+  EXPORT     SYMBOL('SET_ACCT')
+  EXPORT     SYMBOL('SET_ACCTS')
+ENDPGMEXP

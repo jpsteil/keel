@@ -6,11 +6,30 @@ dcl-ds user_t qualified template;
   id        int(10);
   username  varchar(30);
   name      varchar(40);
-  role      char(1);          // A=admin, U=user, V=view only
   ibmiuser  varchar(10);      // blank if they never use the 5250 screens
   active    char(1);
   changedby varchar(30);
   changed   timestamp(6);
+  roles     varchar(60);      // the names of their roles, filled in
+end-ds;
+
+dcl-c MAX_ROLES  50;
+dcl-c MAX_RIGHTS 100;
+
+dcl-ds role_t qualified template;
+  id        int(10);
+  name      varchar(30);
+  about     varchar(60);
+  isadmin   char(1);          // Y=has every right, and can't be changed
+  active    char(1);
+  changedby varchar(30);
+  changed   timestamp(6);
+end-ds;
+
+dcl-ds right_t qualified template;
+  code varchar(20);           // such as customers.see
+  area varchar(20);
+  name varchar(40);
 end-ds;
 
 // Sign on the Keel user who goes with this job's IBM i user (5250)
@@ -21,9 +40,22 @@ dcl-pr user_actAs likeds(result_t);
   id int(10) value;
 end-pr;
 
-// May the signed-on user do this?  V=look, C=change, A=administer
+// The very first person to open Keel becomes its administrator.  Only for
+// command KEEL.  Does nothing once there is a user
+dcl-pr user_first likeds(result_t) end-pr;
+
+// Does the signed-on user have this right?  The rights are in table
+// KLRIGHT.  Blank only checks that someone is signed on.  Check the right
+// for what was asked for, not for what that does along the way: item_move
+// and acct_add leave it to their callers
 dcl-pr user_may likeds(result_t);
-  action char(1) value;
+  right varchar(20) const;
+end-pr;
+
+// The same, for yes or no.  Rights that start with money. are for seeing
+// amounts: without them, give back 0
+dcl-pr user_can ind;
+  right varchar(20) const;
 end-pr;
 
 // The signed-on user's name, for changed-by columns
@@ -37,7 +69,15 @@ end-pr;
 
 // Id 0 adds one.  Otherwise changed must be as it was read
 dcl-pr user_save likeds(result_t);
-  user likeds(user_t);
+  user    likeds(user_t);
+  roleIds int(10) dim(50);
+  count   int(10) value;
+end-pr;
+
+dcl-pr user_roles likeds(result_t);
+  id      int(10) value;
+  roleIds int(10) dim(50);
+  count   int(10);
 end-pr;
 
 dcl-pr user_listOpen likeds(result_t) end-pr;
@@ -53,4 +93,33 @@ dcl-pr user_listClose end-pr;
 dcl-pr user_webCode likeds(result_t);
   id   int(10) value;
   code varchar(14);
+end-pr;
+
+// Roles.  Only administrators may
+dcl-pr role_get likeds(result_t);
+  id    int(10) value;
+  role  likeds(role_t);
+  codes varchar(20) dim(100);
+  count int(10);
+end-pr;
+
+// Id 0 adds one.  Rights that the ones given are no use without are added
+dcl-pr role_save likeds(result_t);
+  role  likeds(role_t);
+  codes varchar(20) dim(100);
+  count int(10) value;
+end-pr;
+
+dcl-pr role_listOpen likeds(result_t) end-pr;
+
+dcl-pr role_listNext ind;
+  role likeds(role_t);
+end-pr;
+
+dcl-pr role_listClose end-pr;
+
+// Every right that can be given to a role
+dcl-pr role_rights likeds(result_t);
+  rights likeds(right_t) dim(100);
+  count  int(10);
 end-pr;

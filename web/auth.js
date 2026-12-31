@@ -41,7 +41,7 @@ function sameText(a, b) {
 
 async function findUser(username) {
   const [row] = await db.query(
-    `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, P.PWHASH, P.CODEHASH,
+    `SELECT U.ID, U.USERNAME, U.NAME, P.PWHASH, P.CODEHASH,
             CASE WHEN P.CODEUNTIL > CURRENT TIMESTAMP THEN 'Y' ELSE 'N' END AS CODEOK,
             CASE WHEN P.LOCKUNTIL > CURRENT TIMESTAMP THEN 'Y' ELSE 'N' END AS LOCKED
        FROM KLUSER U JOIN KLWEBPW P ON P.USERID = U.ID
@@ -108,10 +108,21 @@ async function setPassword(username, code, password) {
 async function whoIs(secret) {
   if (!secret || secret.length > 100) return null;
   const [row] = await db.query(
-    `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, S.KIND, S.ID AS SESSION
+    `SELECT U.ID, U.USERNAME, U.NAME, S.KIND, S.ID AS SESSION
        FROM KLSESS S JOIN KLUSER U ON U.ID = S.USERID
       WHERE S.HASH = ? AND S.EXPIRES > CURRENT TIMESTAMP AND U.ACTIVE = 'Y'`, [sha256(secret)]);
-  return row ? { ...row, id: +row.id, session: +row.session } : null;
+  if (!row) return null;
+  // Asked each time, so a change of roles works at once
+  const all = await db.query(
+    `SELECT G.CODE, G.NAME, CASE WHEN M.CODE IS NULL THEN 'N' ELSE 'Y' END AS MAY
+       FROM KLRIGHT G LEFT JOIN KLMAY M ON M.CODE = G.CODE AND M.USERID = ? ORDER BY G.SEQ`, [+row.id]);
+  const roles = await db.query(
+    `SELECT R.NAME FROM KLUSERRL X JOIN KLROLE R ON R.ID = X.ROLEID
+      WHERE X.USERID = ? AND R.ACTIVE = 'Y' ORDER BY R.NAME`, [+row.id]);
+  return {
+    ...row, id: +row.id, session: +row.session, roles: roles.map((r) => r.name),
+    rights: new Set(all.filter((g) => g.may === 'Y').map((g) => g.code)), names: new Map(all.map((g) => [g.code, g.name])),
+  };
 }
 
 const signOut = (user) => db.change('DELETE FROM KLSESS WHERE ID = ?', [user.session]);

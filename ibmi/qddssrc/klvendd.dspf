@@ -20,6 +20,7 @@
      A                                      SFLPAG(0012)
      A                                      OVERLAY
      A                                      CA06(06)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -34,7 +35,7 @@
      A            SRCHNM        30A  B  3 25DSPATR(UL)
      A                                  5  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  6  5'2=Change   5=Display'
+     A                                  6  5'2=Change   3=Archive   5=Display'
      A                                      COLOR(BLU)
      A                                  8  2'Opt'
      A                                      COLOR(WHT)
@@ -49,7 +50,8 @@
      A                                  8 74'Active'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F6=Add   F12=Cancel'
+     A                                 22  3'F3=Exit   F6=Add   F9=Archived   F-
+     A                                      12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)

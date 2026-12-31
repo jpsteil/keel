@@ -13,12 +13,14 @@
      A            SDATE         10A  O  7 14
      A            SDESCR        34A  O  7 26
      A            STOTAL        11Y 2O  7 61EDTCDE(1)
+     A  94                                  DSPATR(ND)
      A            SREV           1A  O  7 78
      A          R JECTL                     SFLCTL(JESFL)
      A                                      SFLSIZ(0015)
      A                                      SFLPAG(0014)
      A                                      OVERLAY
      A                                      CA06(06)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -31,7 +33,7 @@
      A                                      COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'5=Display   8=Reverse'
+     A                                  4  5'3=Archive  5=Display  8=Reverse'
      A                                      COLOR(BLU)
      A                                  4 45'R=Reversed or a reversal'
      A                                      COLOR(BLU)
@@ -43,10 +45,11 @@
      A                                      COLOR(WHT)
      A                                  6 26'Description'
      A                                      COLOR(WHT)
-     A                                  6 70'Total'
+     A N94                              6 70'Total'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F6=Add   F12=Cancel'
+     A                                 22  3'F3=Exit   F6=Add   F9=Archived   F-
+     A                                      12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -60,11 +63,13 @@
      A  45                                  DSPATR(PC)
      A            LNAME         36A  O  9 10
      A            LDEBIT        11Y 2B  9 49EDTCDE(4)
+     A  94                                  DSPATR(ND)
      A N50                                  DSPATR(UL)
      A  50                                  DSPATR(PR)
      A  42                                  DSPATR(RI)
      A  44                                  DSPATR(PC)
      A            LCREDIT       11Y 2B  9 65EDTCDE(4)
+     A  94                                  DSPATR(ND)
      A N50                                  DSPATR(UL)
      A  50                                  DSPATR(PR)
      A          R LNCTL                     SFLCTL(LNSFL)
@@ -99,15 +104,17 @@
      A                                      COLOR(WHT)
      A                                  8 12'Name'
      A                                      COLOR(WHT)
-     A                                  8 56'Debit'
+     A N94                              8 56'Debit'
      A                                      COLOR(WHT)
-     A                                  8 71'Credit'
+     A N94                              8 71'Credit'
      A                                      COLOR(WHT)
      A          R LNFOOT
      A                                 20 40'Total'
      A                                      COLOR(WHT)
      A            PDEBITS       11Y 2O 20 49EDTCDE(3)
+     A  94                                  DSPATR(ND)
      A            PCREDITS      11Y 2O 20 65EDTCDE(3)
+     A  94                                  DSPATR(ND)
      A            PKEYS         76A  O 22  3COLOR(BLU)
      A            PMSG          76A  O 23  3
      A  61                                  COLOR(RED)

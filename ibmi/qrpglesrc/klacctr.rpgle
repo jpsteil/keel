@@ -9,11 +9,13 @@ dcl-f KLACCTD workstn extdesc('KLACCTD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLACCT_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   add       ind pos(6);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -27,6 +29,10 @@ dcl-ds ind len(99) qualified;
   badName   ind pos(71);
   badType   ind pos(72);
   badActive ind pos(73);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -37,12 +43,17 @@ dcl-ds result  likeds(result_t);
 dcl-s rrn      int(10);
 dcl-s rowCount int(10);
 dcl-s message  varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed   ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -62,7 +73,11 @@ dow not ind.exit;
     TOPREC = CSRRRN;
   endif;
 
-  if ind.add;
+  if ind.archives;
+    archived = not archived;
+    TOPREC = 1;
+    loadList();
+  elseif ind.add;
     showAccount('A': 0);
     if not ind.exit;
       loadList();
@@ -85,7 +100,8 @@ dcl-proc loadList;
   ind.badOption = *off;
   rowCount = 0;
 
-  result = acct_listOpen();
+  archivedNote();
+  result = acct_listOpen(archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -137,7 +153,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ACSFL;
-    ind.badOption = not (SOPT = '' or SOPT = '2' or SOPT = '5');
+    ind.badOption = not (SOPT = '' or SOPT = '3' or SOPT = '2' or SOPT = '5');
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -154,7 +170,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 2 or 5.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -173,7 +189,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '2';
+    if SOPT = '3';
+      archiveOne('accounts': SACCT);
+    elseif SOPT = '2';
       showAccount('C': SACCT);
     else;
       showAccount('V': SACCT);
@@ -201,7 +219,10 @@ dcl-proc showAccount;
   end-pi;
 
   if mode <> 'V';
-    result = user_may('C');
+    result = user_may('accounts.change');
+    if mode = 'A';
+      result = user_may('accounts.add');
+    endif;
     if not result.ok;
       message = result.message;
       failed = *on;
@@ -286,3 +307,5 @@ dcl-proc showAccount;
     message = 'Account ' + %char(account.acctno) + ' was changed.';
   endif;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

@@ -4,12 +4,15 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLACCT_H
 
 dcl-ds acc likeds(account_t);
 dcl-ds ent likeds(entry_t);
 dcl-ds lin likeds(line_t);
 dcl-ds bal likeds(balance_t);
+dcl-s seeBooks ind;
+dcl-s wantLive char(1);
 
 // Commitment control, so that an entry is never saved without its lines
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
@@ -22,7 +25,7 @@ dcl-proc acct_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('accounts.see');
   if not result.ok;
     return result;
   endif;
@@ -52,8 +55,13 @@ dcl-proc acct_save export;
   dcl-ds result likeds(result_t);
   dcl-s oldType char(1);
   dcl-s used    int(10);
+  dcl-s was     char(1);
 
-  result = user_may('C');
+  if isNew;
+    result = user_may('accounts.add');
+  else;
+    result = user_may('accounts.change');
+  endif;
   if not result.ok;
     return result;
   endif;
@@ -72,6 +80,18 @@ dcl-proc acct_save export;
     return problem('type': 'The type must be A, L, E, I or X.');
   elseif acc.active <> 'Y' and acc.active <> 'N';
     return problem('active': 'Active must be Y or N.');
+  endif;
+
+  // Making one inactive is archiving it, which is a right of its own
+  if not isNew;
+    exec sql select active into :was from klacct where acctno = :acc.acctno
+               with nc;
+    if sqlcode = 0 and was <> acc.active;
+      result = arch_check('accounts': acc.acctno: (acc.active = 'N'));
+      if not result.ok;
+        return result;
+      endif;
+    endif;
   endif;
 
   if isNew;
@@ -120,17 +140,26 @@ end-proc;
 
 // ---------------------------------------------------------------
 dcl-proc acct_listOpen export;
-  dcl-pi *n likeds(result_t) end-pi;
+  dcl-pi *n likeds(result_t);
+    archived ind value options(*nopass);
+  end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('accounts.see');
   if not result.ok;
     return result;
+  endif;
+  wantLive = 'Y';
+  if %parms >= 1;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
 
   exec sql declare acctlist cursor with hold for
     select acctno, name, accttype, active, changedby, changed
       from klacct
+     where active = :wantLive
      order by acctno
      for read only
      with nc;
@@ -169,7 +198,7 @@ dcl-proc acct_check export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('entries.add');
   if not result.ok;
     return result;
   endif;
@@ -185,7 +214,7 @@ dcl-proc acct_post export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('entries.add');
   if not result.ok;
     return result;
   endif;
@@ -210,7 +239,7 @@ dcl-proc acct_add export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('');
   if not result.ok;
     return result;
   endif;
@@ -238,12 +267,12 @@ dcl-proc acct_reverse export;
   dcl-s i     int(10);
 
   newId = 0;
-  result = user_may('C');
+  result = user_may('entries.reverse');
   if not result.ok;
     return result;
   endif;
 
-  result = acct_entryGet(id: old: lines: count);
+  result = readEntry(id: old: lines: count);
   if not result.ok;
     return result;
   elseif old.reversedby > 0;
@@ -435,13 +464,33 @@ dcl-proc acct_entryGet export;
     count int(10);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s i int(10);
 
   count = 0;
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('entries.see');
+  if result.ok;
+    result = readEntry(id: entry: lines: count);
   endif;
+  if result.ok and not user_can('money.books');
+    entry.total = 0;
+    for i = 1 to count;
+      lines(i).amount = 0;
+    endfor;
+  endif;
+  return result;
+end-proc;
 
+// Without the right or the hiding, for use in here
+dcl-proc readEntry;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    entry likeds(entry_t);
+    lines likeds(line_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
   clear ent;
   ent.id = id;
   exec sql select e.id, e.entrydate, e.descr, e.source,
@@ -493,12 +542,21 @@ end-proc;
 
 // ---------------------------------------------------------------
 dcl-proc acct_entryOpen export;
-  dcl-pi *n likeds(result_t) end-pi;
+  dcl-pi *n likeds(result_t);
+    archived ind value options(*nopass);
+  end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('entries.see');
   if not result.ok;
     return result;
+  endif;
+  seeBooks = user_can('money.books');
+  wantLive = 'Y';
+  if %parms >= 1;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
 
   exec sql declare entrylist cursor with hold for
@@ -510,6 +568,7 @@ dcl-proc acct_entryOpen export;
            coalesce((select sum(l.amount) from klline l
                       where l.entryid = e.id and l.amount > 0), 0)
       from klentry e
+     where e.active = :wantLive
      order by e.entrydate desc, e.id desc
      for read only
      with nc;
@@ -532,6 +591,9 @@ dcl-proc acct_entryNext export;
     return *off;
   endif;
   entry = ent;
+  if not seeBooks;
+    entry.total = 0;
+  endif;
   return *on;
 end-proc;
 
@@ -546,7 +608,10 @@ dcl-proc acct_balOpen export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('accounts.see');
+  if result.ok;
+    result = user_may('money.books');
+  endif;
   if not result.ok;
     return result;
   endif;

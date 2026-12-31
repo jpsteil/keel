@@ -1,0 +1,46 @@
+-- Keel: company settings, in one row, and the accounts Keel posts to by
+-- itself.  INVDAYS is how long customers have to pay.  TAXRATE, CREDITLIM
+-- and TERMS are for new customers and vendors.
+
+CREATE TABLE KLSET (
+  ID        INTEGER       NOT NULL PRIMARY KEY CHECK (ID = 1),
+  NAME      VARCHAR(40)   NOT NULL DEFAULT '',
+  ADDRESS   VARCHAR(40)   NOT NULL DEFAULT '',
+  CITY      VARCHAR(30)   NOT NULL DEFAULT '',
+  REGION    VARCHAR(20)   NOT NULL DEFAULT '',
+  POSTCODE  VARCHAR(12)   NOT NULL DEFAULT '',
+  PHONE     VARCHAR(20)   NOT NULL DEFAULT '',
+  EMAIL     VARCHAR(60)   NOT NULL DEFAULT '',
+  TAXNO     VARCHAR(20)   NOT NULL DEFAULT '',
+  INVDAYS   INTEGER       NOT NULL DEFAULT 30 CHECK (INVDAYS BETWEEN 0 AND 365),
+  TAXRATE   DECIMAL(5,3)  NOT NULL DEFAULT 0 CHECK (TAXRATE >= 0),
+  CREDITLIM DECIMAL(11,2) NOT NULL DEFAULT 0 CHECK (CREDITLIM >= 0),
+  TERMS     INTEGER       NOT NULL DEFAULT 30 CHECK (TERMS BETWEEN 0 AND 365),
+  CHANGEDBY VARCHAR(30)   NOT NULL DEFAULT '',
+  CHANGED   TIMESTAMP     NOT NULL GENERATED ALWAYS FOR EACH ROW ON UPDATE AS ROW CHANGE TIMESTAMP
+);
+INSERT INTO KLSET (ID, CHANGEDBY) VALUES (1, 'setup');
+
+CREATE TABLE KLSETAC (
+  CODE      VARCHAR(10)   NOT NULL PRIMARY KEY,
+  NAME      VARCHAR(30)   NOT NULL,
+  ACCTTYPE  CHAR(1)       NOT NULL,
+  SEQ       INTEGER       NOT NULL,
+  ACCTNO    INTEGER       NOT NULL REFERENCES KLACCT (ACCTNO) ON DELETE RESTRICT
+);
+INSERT INTO KLSETAC (CODE, NAME, ACCTTYPE, SEQ, ACCTNO) VALUES
+ ('CASH', 'Cash', 'A', 1, 1000),
+ ('RECEIVABLE', 'Owed by customers', 'A', 2, 1100),
+ ('INVENTORY', 'Stock', 'A', 3, 1200),
+ ('WIP', 'Work in process', 'A', 4, 1250),
+ ('PAYABLE', 'Owed to vendors', 'L', 5, 2000),
+ ('TAX', 'Sales tax', 'L', 6, 2100),
+ ('UNBILLED', 'Received, not billed', 'L', 7, 2200),
+ ('SALES', 'Sales', 'I', 8, 4000),
+ ('RETURNS', 'Credit notes', 'I', 9, 4100),
+ ('FREIGHT', 'Freight charged', 'I', 10, 4200),
+ ('COGS', 'Cost of goods sold', 'X', 11, 5000),
+ ('ADJUST', 'Stock adjustments', 'X', 12, 5100),
+ ('PRICEDIFF', 'Bills over or under', 'X', 13, 5100),
+ ('FREIGHTIN', 'Freight paid', 'X', 14, 6400);
+CREATE INDEX KLSETACX1 ON KLSETAC (ACCTNO);

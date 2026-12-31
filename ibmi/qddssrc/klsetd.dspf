@@ -1,0 +1,98 @@
+     A* Keel: company settings.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R SASFL                     SFL
+     A            XCODE         10A  H
+     A            XNAME         30A  O 15  3
+     A            XACCT          4Y 0B 15 35EDTCDE(4)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  41                                  DSPATR(RI PC)
+     A            XANAME        36A  O 15 42
+     A          R SACTL                     SFLCTL(SASFL)
+     A                                      SFLSIZ(0015)
+     A                                      SFLPAG(0006)
+     A                                      OVERLAY
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLSETR'
+     A                                  1 29'Keel - Company settings'
+     A                                      COLOR(WHT)
+     A                                  3  3'Company . . .'
+     A            PNAME         40A  B  3 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  70                                  DSPATR(RI PC)
+     A                                  4  3'Address . . .'
+     A            PADDR         40A  B  4 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                  5  3'City  . . . .'
+     A            PCITY         30A  B  5 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                  6  3'State . . . .'
+     A            PREGION       20A  B  6 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                  7  3'Phone . . . .'
+     A            PPHONE        20A  B  7 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                  8  3'Email . . . .'
+     A            PEMAIL        60A  B  8 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  71                                  DSPATR(RI PC)
+     A                                  9  3'Tax number  .'
+     A            PTAXNO        20A  B  9 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                 10  3'Invoices due.'
+     A            PDAYS          3Y 0B 10 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  72                                  DSPATR(RI PC)
+     A                                 11  3'Pay vendors .'
+     A            PTERMS         3Y 0B 11 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  73                                  DSPATR(RI PC)
+     A                                  6 42'Postal code .'
+     A            PPOST         12A  B  6 57
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                 10 23'days after'
+     A                                 11 23'days after'
+     A                                 10 42'New customers: tax %'
+     A            PTAX           5Y 3B 10 64EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  74                                  DSPATR(RI PC)
+     A                                 11 42'Credit limit . . . .'
+     A            PLIMIT        11Y 2B 11 64EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  75                                  DSPATR(RI PC)
+     A                                 12  3'Library . . .'
+     A            PLIB          10A  O 12 18
+     A                                 12 30'Set when Keel is installed'
+     A                                 14  3'Accounts Keel posts to'
+     A                                      COLOR(WHT)
+     A                                 14 35'Number'
+     A                                      COLOR(WHT)
+     A                                 14 42'Account'
+     A                                      COLOR(WHT)
+     A          R SAFOOT
+     A            PKEYS         60A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

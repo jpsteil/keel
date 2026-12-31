@@ -5,18 +5,36 @@
 const db = require('./db');
 const auth = require('./auth');
 const { Problem } = require('./problem');
-const { text, number, date, lines, check, isDate } = require('./check');
+const { text, number, date, lines, list, check, isDate } = require('./check');
 
 const MOST = 500;
 const routes = [];
 
-// route('GET', '/things/:id', 'What it does', { needs, query, body }, run)
-// needs: V=look, U=change, A=administer, S=a signed-in browser, or
-// nothing at all for signing in
+// route('GET', '/things/:id', 'What it does', { needs, hide, query, body }, run)
+// needs: the rights it takes, with a space between, ANYONE who is signed
+//        in, or NOBODY for signing in. It has to be said, so that none is
+//        open by mistake
+// hide:  the amounts in it, and the right to see each
+// browser: only for a signed-in browser, not for a token
+const NOBODY = 'nobody';
+const ANYONE = '';
 function route(method, path, about, options, run) {
+  if (options.needs === undefined) throw new Error(`Say which rights ${method} ${path} needs`);
   const pattern = new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>\\d{1,9})')}$`);
-  routes.push({ method, path, about, needs: 'V', query: {}, body: null, ...options, pattern, run });
+  routes.push({ method, path, about, hide: {}, query: {}, body: null, ...options, pattern, run });
 }
+
+// ---- Amounts, and who sees them ---------------------------------
+
+const hidden = (right, names) => Object.fromEntries(names.split(' ').map((name) => [name, right]));
+const HIDE = {
+  customer: hidden('money.credit', 'creditlim'),
+  item: { ...hidden('money.price', 'price'), ...hidden('money.cost', 'cost value unitcost') },
+  sale: hidden('money.price', 'price total freight goods tax paid credited owed amount refund'),
+  buy: hidden('money.cost', 'cost total freight goods paid owed amount'),
+  work: hidden('money.cost', 'cost'),
+  entry: hidden('money.books', 'total amount balance debit credit'),
+};
 
 // ---- Reading ----------------------------------------------------
 
@@ -24,7 +42,7 @@ function route(method, path, about, options, run) {
 const NUMBERS = new Set(`id custid vendid itemid orderid shipid rcptid poid invoiceid billid entryid
   creditlim taxrate terms price reorder onhand value cost qty shipped received total freight goods tax
   paid amount acctno balance need doneqty reverses reversedby notdue to30 to60 over60 count
-  sum late`.split(/\s+/));
+  sum late invdays credited owed refund userid roleid seq invid leftqty`.split(/\s+/));
 
 function tidy(row) {
   const out = {};
@@ -56,7 +74,9 @@ const like = (value) => (value ? `%${value.replace(/[!%_]/g, '!$&')}%` : '');
 const has = (column) => `UPPER(${column}) LIKE UPPER(CAST(? AS VARCHAR(90))) ESCAPE '!'`;
 
 const SEARCH = { search: 'Part of the name' };
-const ACTIVE = { active: 'Y for only active ones' };
+// Archived records are left out unless asked for
+const ARCHIVED = { archived: 'Y for the archived ones instead' };
+const current = (column, query) => [`${column} = '${query.archived === 'Y' ? 'N' : 'Y'}'`, true];
 
 // ---- Changing ---------------------------------------------------
 
@@ -89,47 +109,66 @@ const YES_NO = { of: ['Y', 'N'], default: 'Y' };
 const today = async () => (await db.query('SELECT CHAR(CURRENT DATE, ISO) AS TODAY FROM SYSIBM.SYSDUMMY1'))[0].today;
 
 // Add and change, for what has a single record. Get gives it back
-function savable(path, what, action, fields, get) {
-  route('POST', path, `Add ${what}`, { needs: 'U', body: fields, made: true }, async ({ user, body }) => {
+function savable(path, what, action, fields, get, { right, hide = {} }) {
+  route('POST', path, `Add ${what}`, { needs: `${right}.add`, hide, body: fields, made: true }, async ({ user, body }) => {
     const { id } = await change(user, action, { ...body, id: 0, changed: NEW });
     return get(id);
   });
-  route('PUT', `${path}/:id`, `Change ${what}. Send every field`, { needs: 'U', body: { ...fields, ...CHANGED } },
+  route('PUT', `${path}/:id`, `Change ${what}. Send every field`, { needs: `${right}.change`, hide, body: { ...fields, ...CHANGED } },
     async ({ user, params, body }) => {
       await change(user, action, { ...changedOr(body), id: +params.id });
       return get(+params.id);
     });
 }
 
+// Archive and bring back. Kind is what KLARCHS calls it
+const ARCHIVES = {};
+function archivable(path, what, kind, right, get, hide = {}) {
+  ARCHIVES[kind] = path;
+  for (const [name, how, about] of [
+    ['archive', 'A', `Archive ${what}. It leaves the lists, but still counts in stock and the books`],
+    ['restore', 'R', `Bring back ${what} that was archived`],
+  ]) {
+    route('POST', `${path}/:id/${name}`, about, { needs: `${right}.archive`, hide }, async ({ user, params }) => {
+      await change(user, 'arch.set', { id: +params.id, descr: kind, kind: how });
+      return get(+params.id);
+    });
+  }
+}
+
 // ---- Signing in -------------------------------------------------
 
-const PERSON = (user) => ({ id: user.id, username: user.username, name: user.name, role: user.role });
+const DEFAULTS = 'NAME, INVDAYS, TAXRATE, TERMS';
+const person = async (user) => ({
+  id: user.id, username: user.username, name: user.name, roles: user.roles, rights: [...user.rights],
+  company: (await read(`SELECT ${DEFAULTS}${user.rights.has('money.credit') ? ', CREDITLIM' : ''} FROM KLSET`))[0],
+});
 
 route('POST', '/session', 'Sign in on the web page', {
-  needs: '', cookie: 'start', body: { username: text(30, { required: true }), password: text(200, { required: true, raw: true }) },
+  needs: NOBODY, cookie: 'start', body: { username: text(30, { required: true }), password: text(200, { required: true, raw: true }) },
 }, async ({ body }) => ({ secret: await auth.signIn(body.username, body.password) }));
 
 route('POST', '/password', 'Set a web password with a one-time code from an administrator', {
-  needs: '', cookie: 'start',
+  needs: NOBODY, cookie: 'start',
   body: { username: text(30, { required: true }), code: text(20, { required: true }), password: text(200, { required: true, raw: true }) },
 }, async ({ body }) => ({ secret: await auth.setPassword(body.username, body.code, body.password) }));
 
-route('GET', '/session', 'Who you are', {}, async ({ user }) => ({ ...PERSON(user), today: await today() }));
+route('GET', '/session', 'Who you are, and what you may do', { needs: ANYONE }, async ({ user }) => ({ ...await person(user), today: await today() }));
 
-route('DELETE', '/session', 'Sign out', { needs: 'S', cookie: 'end' }, async ({ user }) => {
+route('DELETE', '/session', 'Sign out', { needs: ANYONE, browser: true, cookie: 'end' }, async ({ user }) => {
   await auth.signOut(user);
   return {};
 });
 
-route('GET', '/tokens', 'Your tokens for programs', { needs: 'S' }, async ({ user }) => read(
+route('GET', '/tokens', 'Your tokens for programs', { needs: ANYONE, browser: true }, async ({ user }) => read(
   `SELECT ID, NAME, CHAR(DATE(CREATED), ISO) AS CREATED, CHAR(DATE(EXPIRES), ISO) AS EXPIRES
      FROM KLSESS WHERE USERID = ? AND KIND = 'T' ORDER BY ID`, [user.id]));
 
 route('POST', '/tokens', 'Make a token for a program. It is shown once, and lasts 180 days', {
-  needs: 'S', body: { name: text(40, { required: true }) }, made: true,
+  needs: 'tokens.make', browser: true, body: { name: text(40, { required: true }) }, made: true,
 }, async ({ user, body }) => ({ token: await auth.startSession(user.id, 'T', body.name, '180 DAYS') }));
 
-route('DELETE', '/tokens/:id', 'Take back a token', { needs: 'S' }, async ({ user, params }) => {
+route('DELETE', '/tokens/:id', 'Take back a token', { needs: ANYONE, browser: true }, async ({ user, params }) => {
   const gone = await db.change(
     'DELETE FROM KLSESS WHERE ID = ? AND USERID = ? AND KIND = \'T\'', [+params.id, user.id]);
   if (gone !== 1) throw new Problem(404, 'You have no such token.');
@@ -138,23 +177,26 @@ route('DELETE', '/tokens/:id', 'Take back a token', { needs: 'S' }, async ({ use
 
 // ---- At a glance ------------------------------------------------
 
-route('GET', '/summary', 'What needs doing, for the first page', {}, async () => {
-  const [row] = await read(`SELECT
-    (SELECT COUNT(*) FROM KLORDER WHERE STATUS = 'O') AS ORDERSOPEN,
-    (SELECT COUNT(*) FROM KLORDER WHERE STATUS = 'H') AS ORDERSHELD,
-    (SELECT COUNT(*) FROM KLSHIP S LEFT JOIN KLINV V ON V.SHIPID = S.ID WHERE V.ID IS NULL) AS TOINVOICE,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLINV) AS OWEDTOUS,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLINV WHERE DUEDATE < CURRENT DATE) AS OWEDTOUSLATE,
-    (SELECT COUNT(*) FROM KLPO WHERE STATUS = 'O') AS POSOPEN,
-    (SELECT COUNT(*) FROM KLRCPT R LEFT JOIN KLBILL B ON B.RCPTID = R.ID WHERE B.ID IS NULL) AS TOBILL,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLBILL) AS WEOWE,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLBILL WHERE DUEDATE < CURRENT DATE) AS WEOWELATE,
-    (SELECT COUNT(*) FROM KLITEM I JOIN KLSTOCK K ON K.ITEMID = I.ID
-      WHERE I.ACTIVE = 'Y' AND K.ONHAND <= I.REORDER) AS LOWSTOCK,
-    (SELECT COALESCE(SUM(VALUE), 0) FROM KLSTOCK) AS STOCKVALUE,
-    (SELECT COUNT(*) FROM KLWORK WHERE STATUS IN ('O', 'I')) AS WORKOPEN,
-    (SELECT COALESCE(SUM(AMOUNT), 0) FROM KLLINE WHERE ACCTNO = 1000) AS CASH
-    FROM SYSIBM.SYSDUMMY1`);
+// Each is there only for those who may see what it counts
+const SUMMARY = [
+  ['ORDERSOPEN', 'orders.see', 'SELECT COUNT(*) FROM KLORDER WHERE STATUS = \'O\''],
+  ['ORDERSHELD', 'orders.see', 'SELECT COUNT(*) FROM KLORDER WHERE STATUS = \'H\''],
+  ['TOINVOICE', 'shipments.see', 'SELECT COUNT(*) FROM KLSHIP S LEFT JOIN KLINV V ON V.SHIPID = S.ID WHERE V.ID IS NULL'],
+  ['OWEDTOUS', 'invoices.see money.credit', 'SELECT COALESCE(SUM(TOTAL - PAID - CREDITED), 0) FROM KLINV'],
+  ['OWEDTOUSLATE', 'invoices.see money.credit', 'SELECT COALESCE(SUM(TOTAL - PAID - CREDITED), 0) FROM KLINV WHERE DUEDATE < CURRENT DATE'],
+  ['POSOPEN', 'pos.see', 'SELECT COUNT(*) FROM KLPO WHERE STATUS = \'O\''],
+  ['TOBILL', 'receipts.see', 'SELECT COUNT(*) FROM KLRCPT R LEFT JOIN KLBILL B ON B.RCPTID = R.ID WHERE B.ID IS NULL'],
+  ['WEOWE', 'bills.see money.cost', 'SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLBILL'],
+  ['WEOWELATE', 'bills.see money.cost', 'SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLBILL WHERE DUEDATE < CURRENT DATE'],
+  ['LOWSTOCK', 'items.see', 'SELECT COUNT(*) FROM KLITEM I JOIN KLSTOCK K ON K.ITEMID = I.ID WHERE I.ACTIVE = \'Y\' AND K.ONHAND <= I.REORDER'],
+  ['STOCKVALUE', 'items.see money.cost', 'SELECT COALESCE(SUM(VALUE), 0) FROM KLSTOCK'],
+  ['WORKOPEN', 'work.see', 'SELECT COUNT(*) FROM KLWORK WHERE STATUS IN (\'O\', \'I\')'],
+  ['CASH', 'accounts.see money.books', 'SELECT COALESCE(SUM(AMOUNT), 0) FROM KLLINE WHERE ACCTNO = (SELECT ACCTNO FROM KLSETAC WHERE CODE = \'CASH\')'],
+];
+route('GET', '/summary', 'What needs doing, for the first page. Only what you may see is in it', { needs: ANYONE }, async ({ user }) => {
+  const mine = SUMMARY.filter(([, needs]) => mayAll(user, needs));
+  if (!mine.length) return {};
+  const [row] = await read(`SELECT ${mine.map(([name, , sql]) => `(${sql}) AS ${name}`).join(', ')} FROM SYSIBM.SYSDUMMY1`);
   return Object.fromEntries(Object.entries(row).map(([name, value]) => [name, Number(value)]));
 });
 
@@ -166,20 +208,22 @@ const CONTACT = {
 };
 const CONTACT_COLUMNS = 'ID, NAME, CONTACT, PHONE, EMAIL, ADDRESS, CITY, REGION, POSTCODE';
 
-function partners(path, what, table, own, ownFields, action) {
+function partners(path, what, table, own, ownFields, action, hide) {
+  const right = path.slice(1);
   const columns = `${CONTACT_COLUMNS}, ${own}, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED`;
   const get = (id) => readOne(`SELECT ${columns} FROM ${table} WHERE ID = ?`, [id], what);
-  route('GET', path, `List ${what}s by name`, { query: { ...SEARCH, ...ACTIVE } }, ({ query }) => {
-    const only = where([has('NAME'), like(query.search)], ['ACTIVE = \'Y\'', query.active === 'Y']);
+  route('GET', path, `List ${what}s by name`, { needs: `${right}.see`, hide, query: { ...SEARCH, ...ARCHIVED } }, ({ query }) => {
+    const only = where([has('NAME'), like(query.search)], current('ACTIVE', query));
     return read(`SELECT ${columns} FROM ${table} ${only.sql} ORDER BY UPPER(NAME), ID LIMIT ${MOST}`, only.params);
   });
-  route('GET', `${path}/:id`, `One ${what}`, {}, ({ params }) => get(+params.id));
-  savable(path, `a ${what}`, action, { ...CONTACT, ...ownFields, active: text(1, YES_NO) }, get);
+  route('GET', `${path}/:id`, `One ${what}`, { needs: `${right}.see`, hide }, ({ params }) => get(+params.id));
+  savable(path, `a ${what}`, action, { ...CONTACT, ...ownFields, active: text(1, YES_NO) }, get, { right, hide });
+  archivable(path, `a ${what}`, right, right, get, hide);
 }
 
 partners('/customers', 'customer', 'KLCUST', 'CREDITLIM, TAXRATE',
-  { creditlim: number(9, 2), taxrate: number(2, 3) }, 'cust.save');
-partners('/vendors', 'vendor', 'KLVEND', 'TERMS', { terms: number(3, 0, { default: 30 }) }, 'vend.save');
+  { creditlim: number(9, 2), taxrate: number(2, 3) }, 'cust.save', HIDE.customer);
+partners('/vendors', 'vendor', 'KLVEND', 'TERMS', { terms: number(3, 0, { default: 30 }) }, 'vend.save', {});
 
 // ---- Items, stock and parts -------------------------------------
 
@@ -191,25 +235,32 @@ const ITEM = `SELECT I.ID, I.SKU, I.NAME, I.UNIT, I.ITEMTYPE AS TYPE, I.PRICE, I
 const getItem = (id) => readOne(`${ITEM} WHERE I.ID = ?`, [id], 'item');
 
 route('GET', '/items', 'List items, with what is in stock', {
-  query: { search: 'Part of the item or its name', ...ACTIVE, low: 'Y for only those to reorder', type: 'B=bought, M=made here' },
+  needs: 'items.see', hide: HIDE.item,
+  query: { search: 'Part of the item or its name', ...ARCHIVED, low: 'Y for only those to reorder', type: 'B=bought, M=made here' },
 }, ({ query }) => {
   const only = where([`(${has('I.SKU')} OR ${has('I.NAME')})`, like(query.search)],
-    ['I.ACTIVE = \'Y\'', query.active === 'Y' || query.low === 'Y'],
+    current('I.ACTIVE', query),
     ['K.ONHAND <= I.REORDER', query.low === 'Y'], ['I.ITEMTYPE = ?', query.type]);
   return read(`${ITEM} ${only.sql} ORDER BY I.SKU LIMIT ${MOST}`, only.params);
 });
-route('GET', '/items/:id', 'One item', {}, ({ params }) => getItem(+params.id));
+route('GET', '/items/:id', 'One item', { needs: 'items.see', hide: HIDE.item }, ({ params }) => getItem(+params.id));
 savable('/items', 'an item', 'item.save', {
   sku: text(20), name: text(40), unit: text(6, { default: 'EA' }), type: text(1, { of: ['B', 'M'], default: 'B', about: 'B=bought, M=made here' }),
   price: number(9, 2), reorder: number(10, 3), active: text(1, YES_NO),
-}, getItem);
+}, getItem, { right: 'items', hide: HIDE.item });
+archivable('/items', 'an item', 'items', 'items', getItem, HIDE.item);
 
-route('GET', '/items/:id/movements', 'What went in and out of stock, newest first', {}, ({ params }) => read(
-  `SELECT ID, CHAR(MOVEDATE, ISO) AS DATE, KIND, QTY, VALUE, REF, COALESCE(ENTRYID, 0) AS ENTRYID, MOVEDBY
-     FROM KLMOVE WHERE ITEMID = ? ORDER BY ID DESC LIMIT ${MOST}`, [+params.id]));
+const MOVE = `SELECT ID, ITEMID, CHAR(MOVEDATE, ISO) AS DATE, KIND, QTY, VALUE, REF, COALESCE(ENTRYID, 0) AS ENTRYID, ACTIVE, MOVEDBY
+  FROM KLMOVE`;
+route('GET', '/items/:id/movements', 'What went in and out of stock, newest first',
+  { needs: 'items.see', hide: HIDE.item, query: ARCHIVED }, ({ params, query }) => {
+    const only = where(['ITEMID = ?', +params.id], current('ACTIVE', query));
+    return read(`${MOVE} ${only.sql} ORDER BY ID DESC LIMIT ${MOST}`, only.params);
+  });
+archivable('/movements', 'a stock movement', 'moves', 'items', (id) => readOne(`${MOVE} WHERE ID = ?`, [id], 'stock movement'), HIDE.item);
 
 route('POST', '/items/:id/stock', 'Receive goods without an order (kind R), or adjust stock up or down (kind A)', {
-  needs: 'U', body: {
+  needs: 'items.stock', hide: HIDE.item, body: {
     kind: text(1, { of: ['R', 'A'], required: true }), qty: number(10, 3), unitcost: number(9, 4),
     date: date({ required: true }), ref: text(20),
   },
@@ -222,10 +273,10 @@ const getParts = (id) => read(
   `SELECT P.ID AS ITEMID, P.SKU, P.NAME, B.QTY, COALESCE(K.ONHAND, 0) AS ONHAND
      FROM KLBOM B JOIN KLITEM P ON P.ID = B.PARTID
      LEFT JOIN KLSTOCK K ON K.ITEMID = P.ID
-    WHERE B.ITEMID = ? ORDER BY P.SKU`, [id]);
-route('GET', '/items/:id/parts', 'What one of an item is made of', {}, ({ params }) => getParts(+params.id));
+    WHERE B.ITEMID = ? AND B.ACTIVE = 'Y' ORDER BY P.SKU`, [id]);
+route('GET', '/items/:id/parts', 'What one of an item is made of', { needs: 'items.see' }, ({ params }) => getParts(+params.id));
 route('PUT', '/items/:id/parts', 'Replace an item\'s parts list', {
-  needs: 'U', body: { lines: lines({ sku: text(20), qty: number(7, 4) }) },
+  needs: 'items.parts', body: { lines: lines({ sku: text(20), qty: number(7, 4) }) },
 }, async ({ user, params, body }) => {
   await change(user, 'bom.save', { id: +params.id, lines: body.lines.map((l) => ({ code: l.sku, qty: l.qty })) });
   return getParts(+params.id);
@@ -237,8 +288,8 @@ const money = (qty, price) => `DEC(ROUND(${qty} * ${price}, 2), 13, 2)`;
 
 const ORDER = `SELECT O.ID, O.CUSTID, C.NAME AS CUSTNAME, CHAR(O.ORDERDATE, ISO) AS DATE, O.PONUMBER AS REF,
     O.STATUS, O.TAXRATE,
-    COALESCE((SELECT SUM(${money('L.QTY', 'L.PRICE')}) FROM KLORDLN L WHERE L.ORDERID = O.ID), 0) AS TOTAL,
-    O.CHANGEDBY, CHAR(O.CHANGED) AS CHANGED
+    COALESCE((SELECT SUM(${money('L.QTY', 'L.PRICE')}) FROM KLORDLN L WHERE L.ORDERID = O.ID AND L.ACTIVE = 'Y'), 0) AS TOTAL,
+    O.ACTIVE, O.CHANGEDBY, CHAR(O.CHANGED) AS CHANGED
   FROM KLORDER O JOIN KLCUST C ON C.ID = O.CUSTID`;
 
 async function getOrder(id) {
@@ -246,19 +297,20 @@ async function getOrder(id) {
   order.lines = await read(
     `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.PRICE, L.SHIPPED
        FROM KLORDLN L JOIN KLITEM I ON I.ID = L.ITEMID
-      WHERE L.ORDERID = ? ORDER BY L.LINENO`, [id]);
+      WHERE L.ORDERID = ? AND L.ACTIVE = 'Y' ORDER BY L.LINENO`, [id]);
   return order;
 }
 
 const asLines = (list, price) => list.map((l) => ({ code: l.sku, qty: l.qty, amount: l[price] }));
 
 route('GET', '/orders', 'List sales orders, newest first', {
-  query: { search: 'Part of the customer\'s name', status: 'O=open, H=on hold, S=shipped, X=cancelled' },
+  needs: 'orders.see', hide: HIDE.sale,
+  query: { search: 'Part of the customer\'s name', status: 'O=open, H=on hold, S=shipped, X=cancelled', ...ARCHIVED },
 }, ({ query }) => {
-  const only = where([has('C.NAME'), like(query.search)], ['O.STATUS = ?', query.status]);
+  const only = where([has('C.NAME'), like(query.search)], ['O.STATUS = ?', query.status], current('O.ACTIVE', query));
   return read(`${ORDER} ${only.sql} ORDER BY O.ID DESC LIMIT ${MOST}`, only.params);
 });
-route('GET', '/orders/:id', 'One sales order and its lines', {}, ({ params }) => getOrder(+params.id));
+route('GET', '/orders/:id', 'One sales order and its lines', { needs: 'orders.see', hide: HIDE.sale }, ({ params }) => getOrder(+params.id));
 
 const ORDER_BODY = {
   custid: number(9), date: date({ required: true }), ref: text(20),
@@ -267,24 +319,39 @@ const ORDER_BODY = {
 const orderBody = (body) => ({
   party: body.custid, date: body.date, ref: body.ref, changed: body.changed, lines: asLines(body.lines, 'price'),
 });
-route('POST', '/orders', 'Add a sales order. Over the credit limit, it is saved on hold', { needs: 'U', body: ORDER_BODY, made: true },
+route('POST', '/orders', 'Add a sales order. Over the credit limit, it is saved on hold', { needs: 'orders.add', hide: HIDE.sale, body: ORDER_BODY, made: true },
   async ({ user, body }) => getOrder((await change(user, 'order.save', { ...orderBody(body), id: 0, changed: NEW })).id));
-route('PUT', '/orders/:id', 'Change a sales order nothing has shipped from', { needs: 'U', body: { ...ORDER_BODY, ...CHANGED } },
+route('PUT', '/orders/:id', 'Change a sales order nothing has shipped from', { needs: 'orders.change', hide: HIDE.sale, body: { ...ORDER_BODY, ...CHANGED } },
   async ({ user, params, body }) => {
     await change(user, 'order.save', { ...orderBody(changedOr(body)), id: +params.id });
     return getOrder(+params.id);
   });
-route('POST', '/orders/:id/cancel', 'Cancel what has not shipped', { needs: 'U' }, async ({ user, params }) => {
+route('POST', '/orders/:id/cancel', 'Cancel what has not shipped', { needs: 'orders.cancel', hide: HIDE.sale }, async ({ user, params }) => {
   await change(user, 'order.cancel', { id: +params.id });
   return getOrder(+params.id);
 });
-route('POST', '/orders/:id/release', 'Take an order off credit hold', { needs: 'A' }, async ({ user, params }) => {
+route('POST', '/orders/:id/release', 'Take an order off credit hold', { needs: 'orders.release', hide: HIDE.sale }, async ({ user, params }) => {
   await change(user, 'order.release', { id: +params.id });
   return getOrder(+params.id);
 });
 
+archivable('/orders', 'a sales order', 'orders', 'orders', getOrder, HIDE.sale);
+
+route('GET', '/orders/:id/picking', 'Picking list: what is left to ship of an open order, and how much is in stock. It has no prices',
+  { needs: 'orders.see' }, async ({ params }) => {
+    const { id, custid, custname, date: day, ref, status } = await getOrder(+params.id);
+    if (status !== 'O') throw new Problem(422, 'Only an open order can be picked.');
+    return {
+      id, custid, custname, date: day, ref,
+      lines: await read(
+        `SELECT L.ITEMID, I.SKU, I.NAME, I.UNIT, L.QTY - L.SHIPPED AS LEFTQTY, COALESCE(K.ONHAND, 0) AS ONHAND
+           FROM KLORDLN L JOIN KLITEM I ON I.ID = L.ITEMID LEFT JOIN KLSTOCK K ON K.ITEMID = I.ID
+          WHERE L.ORDERID = ? AND L.ACTIVE = 'Y' AND L.QTY > L.SHIPPED ORDER BY L.LINENO`, [id]),
+    };
+  });
+
 const SHIP = `SELECT S.ID, S.ORDERID, C.ID AS CUSTID, C.NAME AS CUSTNAME, CHAR(S.SHIPDATE, ISO) AS DATE, S.CARRIER,
-    S.TRACKING, S.FREIGHT, COALESCE(V.ID, 0) AS INVOICEID, S.SHIPPEDBY
+    S.TRACKING, S.FREIGHT, COALESCE(V.ID, 0) AS INVOICEID, S.ACTIVE, S.SHIPPEDBY
   FROM KLSHIP S JOIN KLORDER O ON O.ID = S.ORDERID
   JOIN KLCUST C ON C.ID = O.CUSTID LEFT JOIN KLINV V ON V.SHIPID = S.ID`;
 
@@ -299,53 +366,75 @@ async function getShipment(id) {
 }
 
 route('POST', '/orders/:id/ship', 'Ship some or all of an order. Lines go with the order\'s, in the same order', {
-  needs: 'U', made: true, body: {
+  needs: 'orders.ship', hide: HIDE.sale, made: true, body: {
     date: date({ required: true }), carrier: text(20), tracking: text(30), freight: number(7, 2),
     lines: lines({ qty: number(10, 3) }),
   },
 }, async ({ user, params, body }) => getShipment((await change(user, 'ship.post', { ...body, id: +params.id })).id));
 
-route('GET', '/shipments', 'List shipments, newest first', { query: { todo: 'Y for only those to invoice' } }, ({ query }) =>
-  read(`${SHIP} ${query.todo === 'Y' ? 'WHERE V.ID IS NULL' : ''} ORDER BY S.ID DESC LIMIT ${MOST}`));
-route('GET', '/shipments/:id', 'One shipment and its lines', {}, ({ params }) => getShipment(+params.id));
+route('GET', '/shipments', 'List shipments, newest first', {
+  needs: 'shipments.see', hide: HIDE.sale, query: { todo: 'Y for only those to invoice', ...ARCHIVED },
+}, ({ query }) => read(`${SHIP} ${where(current('S.ACTIVE', query), ['V.ID IS NULL', query.todo === 'Y']).sql} ORDER BY S.ID DESC LIMIT ${MOST}`));
+route('GET', '/shipments/:id', 'One shipment and its lines', { needs: 'shipments.see', hide: HIDE.sale }, ({ params }) => getShipment(+params.id));
+archivable('/shipments', 'a shipment', 'shipments', 'shipments', getShipment, HIDE.sale);
 
 // ---- Invoices ---------------------------------------------------
 
 const INVOICE = `SELECT V.ID, V.CUSTID, C.NAME AS CUSTNAME, V.SHIPID, S.ORDERID, CHAR(V.INVDATE, ISO) AS DATE,
-    CHAR(V.DUEDATE, ISO) AS DUE, CASE WHEN V.PAID < V.TOTAL AND V.DUEDATE < CURRENT DATE THEN 1 ELSE 0 END AS LATE,
-    V.GOODS, V.FREIGHT, V.TAX, V.TOTAL, V.PAID, COALESCE(V.ENTRYID, 0) AS ENTRYID, V.POSTEDBY
+    CHAR(V.DUEDATE, ISO) AS DUE, CASE WHEN V.PAID + V.CREDITED < V.TOTAL AND V.DUEDATE < CURRENT DATE THEN 1 ELSE 0 END AS LATE,
+    V.GOODS, V.FREIGHT, V.TAX, V.TOTAL, V.PAID, V.CREDITED, V.TOTAL - V.PAID - V.CREDITED AS OWED, V.ACTIVE, COALESCE(V.ENTRYID, 0) AS ENTRYID, V.POSTEDBY
   FROM KLINV V JOIN KLCUST C ON C.ID = V.CUSTID JOIN KLSHIP S ON S.ID = V.SHIPID`;
 const PAYMENTS = (table, column) => `SELECT ID, CHAR(PAYDATE, ISO) AS DATE, AMOUNT, REF, ENTRYID, POSTEDBY
   FROM ${table} WHERE ${column} = ? ORDER BY ID`;
 const PAY = { date: date({ required: true }), amount: number(9, 2), ref: text(20) };
 
+const CREDIT = `SELECT ID, INVID, KIND, CHAR(CREDDATE, ISO) AS DATE, REASON, GOODS, FREIGHT, TAX, TOTAL, REFUND, RESTOCK,
+    COALESCE(ENTRYID, 0) AS ENTRYID, ACTIVE, POSTEDBY
+  FROM KLCRED`;
+
 async function getInvoice(id) {
   const invoice = await readOne(`${INVOICE} WHERE V.ID = ?`, [id], 'invoice');
   invoice.lines = (await getShipment(invoice.shipid)).lines;
   invoice.payments = await read(PAYMENTS('KLPAY', 'INVID'), [id]);
+  invoice.credits = await read(`${CREDIT} WHERE INVID = ? ORDER BY ID`, [id]);
   return invoice;
 }
 
-route('POST', '/shipments/:id/invoice', 'Invoice a shipment. It is due in 30 days', {
-  needs: 'U', made: true, body: { date: date({ required: true }) },
+route('POST', '/shipments/:id/invoice', 'Invoice a shipment. Company settings say how many days later it is due', {
+  needs: 'invoices.add', hide: HIDE.sale, made: true, body: { date: date({ required: true }) },
 }, async ({ user, params, body }) => getInvoice((await change(user, 'inv.post', { ...body, id: +params.id })).id));
 
 route('GET', '/invoices', 'List invoices, newest first', {
-  query: { search: 'Part of the customer\'s name', todo: 'Y for only unpaid ones' },
+  needs: 'invoices.see', hide: HIDE.sale,
+  query: { search: 'Part of the customer\'s name', todo: 'Y for only unpaid ones', ...ARCHIVED },
 }, ({ query }) => {
-  const only = where([has('C.NAME'), like(query.search)], ['V.PAID < V.TOTAL', query.todo === 'Y']);
+  const only = where([has('C.NAME'), like(query.search)], ['V.PAID + V.CREDITED < V.TOTAL', query.todo === 'Y'], current('V.ACTIVE', query));
   return read(`${INVOICE} ${only.sql} ORDER BY V.ID DESC LIMIT ${MOST}`, only.params);
 });
-route('GET', '/invoices/:id', 'One invoice, its lines and payments', {}, ({ params }) => getInvoice(+params.id));
-route('POST', '/invoices/:id/payments', 'Take a payment, up to what is owed', { needs: 'U', body: PAY },
+route('GET', '/invoices/:id', 'One invoice, its lines, payments and credit notes', { needs: 'invoices.see', hide: HIDE.sale }, ({ params }) => getInvoice(+params.id));
+route('POST', '/invoices/:id/payments', 'Take a payment, up to what is owed', { needs: 'invoices.pay', hide: HIDE.sale, body: PAY },
   async ({ user, params, body }) => {
     await change(user, 'inv.pay', { ...body, id: +params.id });
     return getInvoice(+params.id);
   });
 
-const AGED = (table, partner, column) => `WITH OWED AS (
-    SELECT ${column} AS PARTY, TOTAL - PAID AS AMOUNT, DAYS(CURRENT DATE) - DAYS(DUEDATE) AS LATE
-      FROM ${table} WHERE PAID < TOTAL)
+route('POST', '/invoices/:id/credit', 'Credit part of an invoice (kind C), or void all of it (kind V). It comes off what is owed first, and the rest is refunded', {
+  needs: 'invoices.credit', hide: HIDE.sale, made: true, body: {
+    kind: text(1, { of: ['V', 'C'], required: true, about: 'V=void all of it, C=credit part' }), date: date({ required: true }),
+    reason: text(40), goods: number(11, 2, { about: 'For kind C: goods to credit. Its tax is worked out' }),
+    freight: number(7, 2, { about: 'For kind C: freight to credit' }),
+    restock: text(1, { of: ['Y', 'N'], default: 'N', about: 'For kind V: Y if the goods came back into stock' }),
+  },
+}, async ({ user, params, body }) => {
+  await change(user, 'inv.credit', { id: +params.id, kind: body.kind, date: body.date, descr: body.reason,
+    amount: body.goods, freight: body.freight, sku: body.restock });
+  return getInvoice(+params.id);
+});
+archivable('/invoices', 'an invoice, with its payments and credit notes', 'invoices', 'invoices', getInvoice, HIDE.sale);
+
+const AGED = (table, partner, column, owed) => `WITH OWED AS (
+    SELECT ${column} AS PARTY, ${owed} AS AMOUNT, DAYS(CURRENT DATE) - DAYS(DUEDATE) AS LATE
+      FROM ${table} WHERE ${owed} > 0)
   SELECT P.ID, P.NAME,
          SUM(CASE WHEN O.LATE <= 0 THEN O.AMOUNT ELSE 0 END) AS NOTDUE,
          SUM(CASE WHEN O.LATE BETWEEN 1 AND 30 THEN O.AMOUNT ELSE 0 END) AS TO30,
@@ -354,13 +443,14 @@ const AGED = (table, partner, column) => `WITH OWED AS (
          SUM(O.AMOUNT) AS TOTAL
     FROM OWED O JOIN ${partner} P ON P.ID = O.PARTY
    GROUP BY P.ID, P.NAME ORDER BY P.NAME, P.ID`;
-route('GET', '/receivables', 'What each customer owes, by days late', {}, () => read(AGED('KLINV', 'KLCUST', 'CUSTID')));
+route('GET', '/receivables', 'What each customer owes, by days late', { needs: 'invoices.see money.credit' },
+  () => read(AGED('KLINV', 'KLCUST', 'CUSTID', 'TOTAL - PAID - CREDITED')));
 
 // ---- Purchase orders, receipts and bills ------------------------
 
 const PO = `SELECT O.ID, O.VENDID, C.NAME AS VENDNAME, CHAR(O.ORDERDATE, ISO) AS DATE, O.VENDREF AS REF, O.STATUS,
-    COALESCE((SELECT SUM(${money('L.QTY', 'L.COST')}) FROM KLPOLN L WHERE L.POID = O.ID), 0) AS TOTAL,
-    O.CHANGEDBY, CHAR(O.CHANGED) AS CHANGED
+    COALESCE((SELECT SUM(${money('L.QTY', 'L.COST')}) FROM KLPOLN L WHERE L.POID = O.ID AND L.ACTIVE = 'Y'), 0) AS TOTAL,
+    O.ACTIVE, O.CHANGEDBY, CHAR(O.CHANGED) AS CHANGED
   FROM KLPO O JOIN KLVEND C ON C.ID = O.VENDID`;
 
 async function getPo(id) {
@@ -368,17 +458,18 @@ async function getPo(id) {
   po.lines = await read(
     `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.COST, L.RECEIVED
        FROM KLPOLN L JOIN KLITEM I ON I.ID = L.ITEMID
-      WHERE L.POID = ? ORDER BY L.LINENO`, [id]);
+      WHERE L.POID = ? AND L.ACTIVE = 'Y' ORDER BY L.LINENO`, [id]);
   return po;
 }
 
 route('GET', '/purchase-orders', 'List purchase orders, newest first', {
-  query: { search: 'Part of the vendor\'s name', status: 'O=open, R=received, X=cancelled' },
+  needs: 'pos.see', hide: HIDE.buy,
+  query: { search: 'Part of the vendor\'s name', status: 'O=open, R=received, X=cancelled', ...ARCHIVED },
 }, ({ query }) => {
-  const only = where([has('C.NAME'), like(query.search)], ['O.STATUS = ?', query.status]);
+  const only = where([has('C.NAME'), like(query.search)], ['O.STATUS = ?', query.status], current('O.ACTIVE', query));
   return read(`${PO} ${only.sql} ORDER BY O.ID DESC LIMIT ${MOST}`, only.params);
 });
-route('GET', '/purchase-orders/:id', 'One purchase order and its lines', {}, ({ params }) => getPo(+params.id));
+route('GET', '/purchase-orders/:id', 'One purchase order and its lines', { needs: 'pos.see', hide: HIDE.buy }, ({ params }) => getPo(+params.id));
 
 const PO_BODY = {
   vendid: number(9), date: date({ required: true }), ref: text(20),
@@ -387,21 +478,23 @@ const PO_BODY = {
 const poBody = (body) => ({
   party: body.vendid, date: body.date, ref: body.ref, changed: body.changed, lines: asLines(body.lines, 'cost'),
 });
-route('POST', '/purchase-orders', 'Add a purchase order', { needs: 'U', body: PO_BODY, made: true },
+route('POST', '/purchase-orders', 'Add a purchase order', { needs: 'pos.add', hide: HIDE.buy, body: PO_BODY, made: true },
   async ({ user, body }) => getPo((await change(user, 'po.save', { ...poBody(body), id: 0, changed: NEW })).id));
-route('PUT', '/purchase-orders/:id', 'Change a purchase order nothing has come from', { needs: 'U', body: { ...PO_BODY, ...CHANGED } },
+route('PUT', '/purchase-orders/:id', 'Change a purchase order nothing has come from', { needs: 'pos.change', hide: HIDE.buy, body: { ...PO_BODY, ...CHANGED } },
   async ({ user, params, body }) => {
     await change(user, 'po.save', { ...poBody(changedOr(body)), id: +params.id });
     return getPo(+params.id);
   });
-route('POST', '/purchase-orders/:id/cancel', 'Cancel what has not come', { needs: 'U' }, async ({ user, params }) => {
+route('POST', '/purchase-orders/:id/cancel', 'Cancel what has not come', { needs: 'pos.cancel', hide: HIDE.buy }, async ({ user, params }) => {
   await change(user, 'po.cancel', { id: +params.id });
   return getPo(+params.id);
 });
 
+archivable('/purchase-orders', 'a purchase order', 'pos', 'pos', getPo, HIDE.buy);
+
 const RECEIPT = `SELECT R.ID, R.POID, C.ID AS VENDID, C.NAME AS VENDNAME, CHAR(R.RCPTDATE, ISO) AS DATE, R.SLIP AS REF,
     COALESCE((SELECT SUM(N.COST) FROM KLRCPTLN N WHERE N.RCPTID = R.ID), 0) AS GOODS,
-    COALESCE(B.ID, 0) AS BILLID, R.RECEIVEDBY
+    COALESCE(B.ID, 0) AS BILLID, R.ACTIVE, R.RECEIVEDBY
   FROM KLRCPT R JOIN KLPO O ON O.ID = R.POID
   JOIN KLVEND C ON C.ID = O.VENDID LEFT JOIN KLBILL B ON B.RCPTID = R.ID`;
 
@@ -416,17 +509,19 @@ async function getReceipt(id) {
 }
 
 route('POST', '/purchase-orders/:id/receive', 'Receive some or all of an order. Lines go with the order\'s, in the same order', {
-  needs: 'U', made: true, body: { date: date({ required: true }), ref: text(20), lines: lines({ qty: number(10, 3) }) },
+  needs: 'pos.receive', hide: HIDE.buy, made: true, body: { date: date({ required: true }), ref: text(20), lines: lines({ qty: number(10, 3) }) },
 }, async ({ user, params, body }) => getReceipt((await change(user, 'rcpt.post', { ...body, id: +params.id })).id));
 
-route('GET', '/receipts', 'List receipts, newest first', { query: { todo: 'Y for only those without a bill' } }, ({ query }) =>
-  read(`${RECEIPT} ${query.todo === 'Y' ? 'WHERE B.ID IS NULL' : ''} ORDER BY R.ID DESC LIMIT ${MOST}`));
-route('GET', '/receipts/:id', 'One receipt and its lines', {}, ({ params }) => getReceipt(+params.id));
+route('GET', '/receipts', 'List receipts, newest first', {
+  needs: 'receipts.see', hide: HIDE.buy, query: { todo: 'Y for only those without a bill', ...ARCHIVED },
+}, ({ query }) => read(`${RECEIPT} ${where(current('R.ACTIVE', query), ['B.ID IS NULL', query.todo === 'Y']).sql} ORDER BY R.ID DESC LIMIT ${MOST}`));
+route('GET', '/receipts/:id', 'One receipt and its lines', { needs: 'receipts.see', hide: HIDE.buy }, ({ params }) => getReceipt(+params.id));
+archivable('/receipts', 'a receipt', 'receipts', 'receipts', getReceipt, HIDE.buy);
 
 const BILL = `SELECT V.ID, V.VENDID, C.NAME AS VENDNAME, V.RCPTID, R.POID, V.VENDREF AS REF,
     CHAR(V.BILLDATE, ISO) AS DATE, CHAR(V.DUEDATE, ISO) AS DUE,
     CASE WHEN V.PAID < V.TOTAL AND V.DUEDATE < CURRENT DATE THEN 1 ELSE 0 END AS LATE,
-    V.GOODS, V.FREIGHT, V.TOTAL, V.PAID, COALESCE(V.ENTRYID, 0) AS ENTRYID, V.POSTEDBY
+    V.GOODS, V.FREIGHT, V.TOTAL, V.PAID, V.TOTAL - V.PAID AS OWED, V.ACTIVE, COALESCE(V.ENTRYID, 0) AS ENTRYID, V.POSTEDBY
   FROM KLBILL V JOIN KLVEND C ON C.ID = V.VENDID JOIN KLRCPT R ON R.ID = V.RCPTID`;
 
 async function getBill(id) {
@@ -437,29 +532,32 @@ async function getBill(id) {
 }
 
 route('POST', '/receipts/:id/bill', 'Enter the vendor\'s bill for a receipt. Ref is their number', {
-  needs: 'U', made: true,
+  needs: 'bills.add', hide: HIDE.buy, made: true,
   body: { ref: text(20), date: date({ required: true }), goods: number(9, 2), freight: number(7, 2) },
 }, async ({ user, params, body }) => getBill((await change(user, 'bill.post', {
   id: +params.id, ref: body.ref, date: body.date, amount: body.goods, freight: body.freight })).id));
 
 route('GET', '/bills', 'List bills, newest first', {
-  query: { search: 'Part of the vendor\'s name', todo: 'Y for only unpaid ones' },
+  needs: 'bills.see', hide: HIDE.buy,
+  query: { search: 'Part of the vendor\'s name', todo: 'Y for only unpaid ones', ...ARCHIVED },
 }, ({ query }) => {
-  const only = where([has('C.NAME'), like(query.search)], ['V.PAID < V.TOTAL', query.todo === 'Y']);
+  const only = where([has('C.NAME'), like(query.search)], ['V.PAID < V.TOTAL', query.todo === 'Y'], current('V.ACTIVE', query));
   return read(`${BILL} ${only.sql} ORDER BY V.ID DESC LIMIT ${MOST}`, only.params);
 });
-route('GET', '/bills/:id', 'One bill, its lines and payments', {}, ({ params }) => getBill(+params.id));
-route('POST', '/bills/:id/payments', 'Record a payment, up to what is owed', { needs: 'U', body: PAY },
+route('GET', '/bills/:id', 'One bill, its lines and payments', { needs: 'bills.see', hide: HIDE.buy }, ({ params }) => getBill(+params.id));
+route('POST', '/bills/:id/payments', 'Record a payment, up to what is owed', { needs: 'bills.pay', hide: HIDE.buy, body: PAY },
   async ({ user, params, body }) => {
     await change(user, 'bill.pay', { ...body, id: +params.id });
     return getBill(+params.id);
   });
-route('GET', '/payables', 'What we owe each vendor, by days late', {}, () => read(AGED('KLBILL', 'KLVEND', 'VENDID')));
+archivable('/bills', 'a bill, with its payments', 'bills', 'bills', getBill, HIDE.buy);
+route('GET', '/payables', 'What we owe each vendor, by days late', { needs: 'bills.see money.cost' },
+  () => read(AGED('KLBILL', 'KLVEND', 'VENDID', 'TOTAL - PAID')));
 
 // ---- Work orders ------------------------------------------------
 
 const WORK = `SELECT W.ID, W.ITEMID, I.SKU, I.NAME, W.QTY, CHAR(W.DUEDATE, ISO) AS DATE, W.STATUS, W.DONEQTY, W.COST,
-    W.CHANGEDBY, CHAR(W.CHANGED) AS CHANGED
+    W.ACTIVE, W.CHANGEDBY, CHAR(W.CHANGED) AS CHANGED
   FROM KLWORK W JOIN KLITEM I ON I.ID = W.ITEMID`;
 
 async function getWork(id) {
@@ -472,22 +570,25 @@ async function getWork(id) {
   return work;
 }
 
-route('GET', '/work-orders', 'List work orders, newest first', { query: { todo: 'Y for only unfinished ones' } }, ({ query }) =>
-  read(`${WORK} ${query.todo === 'Y' ? 'WHERE W.STATUS IN (\'O\', \'I\')' : ''} ORDER BY W.ID DESC LIMIT ${MOST}`));
-route('GET', '/work-orders/:id', 'One work order and its parts', {}, ({ params }) => getWork(+params.id));
+route('GET', '/work-orders', 'List work orders, newest first', {
+  needs: 'work.see', hide: HIDE.work, query: { todo: 'Y for only unfinished ones', ...ARCHIVED },
+}, ({ query }) => read(`${WORK} ${where(current('W.ACTIVE', query), ['W.STATUS IN (\'O\', \'I\')', query.todo === 'Y']).sql} ORDER BY W.ID DESC LIMIT ${MOST}`));
+route('GET', '/work-orders/:id', 'One work order and its parts', { needs: 'work.see', hide: HIDE.work }, ({ params }) => getWork(+params.id));
 route('POST', '/work-orders', 'Add a work order. Date is when it is due', {
-  needs: 'U', made: true, body: { sku: text(20), qty: number(10, 3), date: date({ required: true }) },
+  needs: 'work.add', hide: HIDE.work, made: true, body: { sku: text(20), qty: number(10, 3), date: date({ required: true }) },
 }, async ({ user, body }) => getWork((await change(user, 'work.add', body)).id));
 for (const [name, about, fields] of [
   ['issue', 'Take all the parts out of stock, or none if any is short', { date: date({ required: true }) }],
   ['finish', 'Put what was made into stock', { qty: number(10, 3), date: date({ required: true }) }],
   ['cancel', 'Cancel it, before its parts are issued', null],
 ]) {
-  route('POST', `/work-orders/:id/${name}`, about, { needs: 'U', body: fields }, async ({ user, params, body }) => {
+  route('POST', `/work-orders/:id/${name}`, about, { needs: `work.${name}`, hide: HIDE.work, body: fields }, async ({ user, params, body }) => {
     await change(user, `work.${name}`, { ...body, id: +params.id });
     return getWork(+params.id);
   });
 }
+
+archivable('/work-orders', 'a work order', 'work', 'work', getWork, HIDE.work);
 
 // ---- Accounting -------------------------------------------------
 
@@ -497,24 +598,28 @@ const ACCOUNT_BODY = {
   acctno: number(4), name: text(40), type: text(1, { of: ['A', 'L', 'E', 'I', 'X'], required: true, about: 'A=asset, L=liability, E=equity, I=income, X=expense' }), active: text(1, YES_NO),
 };
 
-route('GET', '/accounts', 'List accounts', { query: { search: 'Part of the number or name', ...ACTIVE } }, ({ query }) => {
-  const only = where([`(${has('NAME')} OR CHAR(ACCTNO) LIKE ? ESCAPE '!')`, like(query.search)], ['ACTIVE = \'Y\'', query.active === 'Y']);
+route('GET', '/accounts', 'List accounts', {
+  needs: 'accounts.see', query: { search: 'Part of the number or name', ...ARCHIVED },
+}, ({ query }) => {
+  const only = where([`(${has('NAME')} OR CHAR(ACCTNO) LIKE ? ESCAPE '!')`, like(query.search)], current('ACTIVE', query));
   return read(`${ACCOUNT} ${only.sql} ORDER BY ACCTNO`, only.params);
 });
-route('GET', '/accounts/:id', 'One account', {}, ({ params }) => getAccount(+params.id));
-route('POST', '/accounts', 'Add an account', { needs: 'U', body: ACCOUNT_BODY, made: true }, async ({ user, body }) => {
+route('GET', '/accounts/:id', 'One account', { needs: 'accounts.see' }, ({ params }) => getAccount(+params.id));
+route('POST', '/accounts', 'Add an account', { needs: 'accounts.add', body: ACCOUNT_BODY, made: true }, async ({ user, body }) => {
   await change(user, 'acct.add', { ...body, changed: NEW });
   return getAccount(body.acctno);
 });
 const { acctno, ...ACCOUNT_CHANGE } = ACCOUNT_BODY;
-route('PUT', '/accounts/:id', 'Change an account. Send every field', { needs: 'U', body: { ...ACCOUNT_CHANGE, ...CHANGED } },
+route('PUT', '/accounts/:id', 'Change an account. Send every field', { needs: 'accounts.change', body: { ...ACCOUNT_CHANGE, ...CHANGED } },
   async ({ user, params, body }) => {
     await change(user, 'acct.save', { ...changedOr(body), acctno: +params.id });
     return getAccount(+params.id);
   });
 
+archivable('/accounts', 'an account', 'accounts', 'accounts', getAccount);
+
 const ENTRY = `SELECT E.ID, CHAR(E.ENTRYDATE, ISO) AS DATE, E.DESCR, E.SOURCE, COALESCE(E.REVERSES, 0) AS REVERSES,
-    COALESCE((SELECT MAX(R.ID) FROM KLENTRY R WHERE R.REVERSES = E.ID), 0) AS REVERSEDBY, E.POSTEDBY,
+    COALESCE((SELECT MAX(R.ID) FROM KLENTRY R WHERE R.REVERSES = E.ID), 0) AS REVERSEDBY, E.ACTIVE, E.POSTEDBY,
     COALESCE((SELECT SUM(L.AMOUNT) FROM KLLINE L WHERE L.ENTRYID = E.ID AND L.AMOUNT > 0), 0) AS TOTAL
   FROM KLENTRY E`;
 
@@ -526,14 +631,16 @@ async function getEntry(id) {
   return entry;
 }
 
-route('GET', '/entries', 'List journal entries, newest first', { query: { account: 'Only those on this account' } }, ({ query }) => {
+route('GET', '/entries', 'List journal entries, newest first', {
+  needs: 'entries.see', hide: HIDE.entry, query: { account: 'Only those on this account', ...ARCHIVED },
+}, ({ query }) => {
   const only = where(['E.ID IN (SELECT ENTRYID FROM KLLINE WHERE ACCTNO = ?)',
-    query.account && /^\d{1,4}$/.test(query.account) ? +query.account : query.account && 0]);
+    query.account && /^\d{1,4}$/.test(query.account) ? +query.account : query.account && 0], current('E.ACTIVE', query));
   return read(`${ENTRY} ${only.sql} ORDER BY E.ID DESC LIMIT ${MOST}`, only.params);
 });
-route('GET', '/entries/:id', 'One journal entry. Amounts above 0 are debits, below 0 credits', {}, ({ params }) => getEntry(+params.id));
+route('GET', '/entries/:id', 'One journal entry. Amounts above 0 are debits, below 0 credits', { needs: 'entries.see', hide: HIDE.entry }, ({ params }) => getEntry(+params.id));
 route('POST', '/entries', 'Post a journal entry. Each line has a debit or a credit', {
-  needs: 'U', made: true, body: {
+  needs: 'entries.add', hide: HIDE.entry, made: true, body: {
     date: date({ required: true }), descr: text(50),
     lines: lines({ acctno: number(4, 0, { required: 'Type an account.' }), debit: number(9, 2), credit: number(9, 2) }),
   },
@@ -547,10 +654,12 @@ route('POST', '/entries', 'Post a journal entry. Each line has a debit or a cred
   return getEntry((await change(user, 'entry.post', { date: body.date, descr: body.descr, lines: list })).id);
 });
 route('POST', '/entries/:id/reverse', 'Post the opposite of an entry made by hand', {
-  needs: 'U', made: true, body: { date: date({ required: true }) },
+  needs: 'entries.reverse', hide: HIDE.entry, made: true, body: { date: date({ required: true }) },
 }, async ({ user, params, body }) => getEntry((await change(user, 'entry.reverse', { ...body, id: +params.id })).id));
 
-route('GET', '/balances', 'Trial balance: each account\'s balance at the end of a day', { query: { date: 'The day, today if left out' } },
+archivable('/entries', 'a journal entry', 'entries', 'entries', getEntry, HIDE.entry);
+
+route('GET', '/balances', 'Trial balance: each account\'s balance at the end of a day', { needs: 'accounts.see money.books', query: { date: 'The day, today if left out' } },
   async ({ query }) => {
     if (query.date && !isDate(query.date)) throw new Problem(422, 'Type a date as YYYY-MM-DD.', 'date');
     return read(
@@ -560,26 +669,82 @@ route('GET', '/balances', 'Trial balance: each account\'s balance at the end of 
       [query.date || await today()]);
   });
 
-// ---- Users ------------------------------------------------------
+// ---- Company settings -------------------------------------------
 
-const USER = `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, COALESCE(U.IBMIUSER, '') AS IBMIUSER, U.ACTIVE,
+async function getSettings() {
+  const [settings] = await read(`SELECT NAME, ADDRESS, CITY, REGION, POSTCODE, PHONE, EMAIL, TAXNO, INVDAYS, TAXRATE, CREDITLIM, TERMS,
+    CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KLSET`);
+  const accounts = await read('SELECT S.CODE, S.NAME, S.ACCTNO, A.NAME AS ACCTNAME FROM KLSETAC S JOIN KLACCT A ON A.ACCTNO = S.ACCTNO ORDER BY S.SEQ');
+  return { ...settings, library: db.LIBRARY, accounts };
+}
+route('GET', '/settings', 'Company settings, and the accounts Keel posts to by itself', { needs: 'settings.see' }, getSettings);
+route('PUT', '/settings', 'Change company settings. Send every field. Accounts can be left out', {
+  needs: 'settings.change', body: {
+    name: text(40), address: text(40), city: text(30), region: text(20), postcode: text(12), phone: text(20), email: text(60),
+    taxno: text(20, { about: 'Tax number' }), invdays: number(3, 0, { about: 'Days customers have to pay' }),
+    taxrate: number(2, 3, { about: 'Sales tax for new customers, in percent' }), creditlim: number(9, 2, { about: 'Credit limit for new customers' }),
+    terms: number(3, 0, { about: 'Days to pay, for new vendors' }),
+    accounts: lines({ code: text(10, { required: true, about: 'As it was read, such as CASH' }), acctno: number(4) }), ...CHANGED,
+  },
+}, async ({ user, body }) => {
+  const { accounts, ...rest } = changedOr(body);
+  await change(user, 'set.save', { ...rest, lines: accounts.map((a) => ({ code: a.code, qty: a.acctno })) });
+  return getSettings();
+});
+
+// ---- Roles and users --------------------------------------------
+
+route('GET', '/rights', 'Every right a role can have', { needs: 'admin' }, async () => {
+  const rights = await read('SELECT CODE, AREA, NAME FROM KLRIGHT WHERE CODE <> \'admin\' ORDER BY SEQ');
+  const needs = await read('SELECT CODE, NEEDS FROM KLRTNEED ORDER BY CODE, NEEDS');
+  return rights.map((r) => ({ ...r, needs: needs.filter((n) => n.code === r.code).map((n) => n.needs) }));
+});
+
+const ROLE = 'SELECT ID, NAME, ABOUT, ISADMIN, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KLROLE';
+async function getRole(id) {
+  const role = await readOne(`${ROLE} WHERE ID = ?`, [id], 'role');
+  role.rights = (await read(`SELECT G.CODE FROM KLRIGHT G
+    WHERE G.CODE IN (SELECT CODE FROM KLROLERT WHERE ROLEID = ?) ORDER BY G.SEQ`, [id])).map((r) => r.code);
+  return role;
+}
+route('GET', '/roles', 'List roles', { needs: 'admin' }, () => read(`${ROLE} ORDER BY NAME`));
+route('GET', '/roles/:id', 'One role, and its rights', { needs: 'admin' }, ({ params }) => getRole(+params.id));
+const ROLE_BODY = {
+  name: text(30), about: text(60, { about: 'What it is for' }), active: text(1, YES_NO),
+  rights: list(text(20, { required: true }), 100, { about: 'Codes from /rights. What a right needs is added' }),
+};
+const saveRole = async (user, id, { rights, ...body }) =>
+  getRole((await change(user, 'role.save', { ...body, id, lines: rights.map((code) => ({ code })) })).id);
+route('POST', '/roles', 'Add a role', { needs: 'admin', body: ROLE_BODY, made: true },
+  ({ user, body }) => saveRole(user, 0, { ...body, changed: NEW }));
+route('PUT', '/roles/:id', 'Change a role. Send every field', { needs: 'admin', body: { ...ROLE_BODY, ...CHANGED } },
+  ({ user, params, body }) => saveRole(user, +params.id, changedOr(body)));
+
+const USER = `SELECT U.ID, U.USERNAME, U.NAME, COALESCE(U.IBMIUSER, '') AS IBMIUSER, U.ACTIVE,
     CASE WHEN P.PWHASH <> '' THEN 'Y' ELSE 'N' END AS WEB, U.CHANGEDBY, CHAR(U.CHANGED) AS CHANGED
   FROM KLUSER U LEFT JOIN KLWEBPW P ON P.USERID = U.ID`;
-const getUser = (id) => readOne(`${USER} WHERE U.ID = ?`, [id], 'user');
-const USER_BODY = {
-  username: text(30), name: text(40), role: text(1, { of: ['A', 'U', 'V'], required: true }), ibmiuser: text(10), active: text(1, YES_NO),
-};
-
-route('GET', '/users', 'List Keel users', { needs: 'A' }, () => read(`${USER} ORDER BY U.USERNAME`));
-route('GET', '/users/:id', 'One Keel user', { needs: 'A' }, ({ params }) => getUser(+params.id));
-route('POST', '/users', 'Add a Keel user', { needs: 'A', body: USER_BODY, made: true },
-  async ({ user, body }) => getUser((await change(user, 'user.save', { ...body, id: 0, changed: NEW })).id));
-route('PUT', '/users/:id', 'Change a Keel user. Send every field', { needs: 'A', body: { ...USER_BODY, ...CHANGED } },
-  async ({ user, params, body }) => {
-    await change(user, 'user.save', { ...changedOr(body), id: +params.id });
-    return getUser(+params.id);
+async function withRoles(users) {
+  const has = await read('SELECT X.USERID, X.ROLEID, R.NAME FROM KLUSERRL X JOIN KLROLE R ON R.ID = X.ROLEID ORDER BY R.NAME');
+  return users.map((u) => {
+    const mine = has.filter((x) => x.userid === u.id);
+    return { ...u, roles: mine.map((x) => x.roleid), rolenames: mine.map((x) => x.name).join(', ') };
   });
-route('POST', '/users/:id/code', 'Make a one-time code for setting a web password', { needs: 'A', made: true },
+}
+const getUser = async (id) => (await withRoles([await readOne(`${USER} WHERE U.ID = ?`, [id], 'user')]))[0];
+const USER_BODY = {
+  username: text(30), name: text(40), roles: list(number(9, 0, { required: true }), 40, { about: 'Role ids. Their rights add up' }),
+  ibmiuser: text(10), active: text(1, YES_NO),
+};
+const saveUser = async (user, id, { roles, ...body }) =>
+  getUser((await change(user, 'user.save', { ...body, id, lines: roles.map((role) => ({ code: String(role) })) })).id);
+
+route('GET', '/users', 'List Keel users', { needs: 'admin' }, async () => withRoles(await read(`${USER} ORDER BY U.USERNAME`)));
+route('GET', '/users/:id', 'One Keel user', { needs: 'admin' }, ({ params }) => getUser(+params.id));
+route('POST', '/users', 'Add a Keel user', { needs: 'admin', body: USER_BODY, made: true },
+  ({ user, body }) => saveUser(user, 0, { ...body, changed: NEW }));
+route('PUT', '/users/:id', 'Change a Keel user. Send every field', { needs: 'admin', body: { ...USER_BODY, ...CHANGED } },
+  ({ user, params, body }) => saveUser(user, +params.id, changedOr(body)));
+route('POST', '/users/:id/code', 'Make a one-time code for setting a web password', { needs: 'admin', made: true },
   async ({ user, params }) => ({ code: (await change(user, 'user.code', { id: +params.id })).message }));
 
 // ---- What there is, as OpenAPI ----------------------------------
@@ -591,7 +756,7 @@ const ABOUT = {
   custid: 'Customer id', vendid: 'Vendor id', sku: 'Item code, such as LAMP-DESK', ref: 'Their number, or another reference',
   changed: 'As it was read', acctno: 'Account number, 1000 to 9999', descr: 'What it is for',
   goods: 'What the bill charges for goods, without freight', price: 'Price of each', cost: 'Cost of each',
-  unitcost: 'Cost of each, when adding. The average if left out', role: 'A=administrator, U=user, V=view only',
+  unitcost: 'Cost of each, when adding. The average if left out',
   kind: 'R=received without an order, A=adjusted. A quantity below 0 takes away',
 };
 const describeField = (name, f) => f.about || ABOUT[name];
@@ -600,6 +765,7 @@ const TYPES = {
   text: (f) => ({ type: 'string', maxLength: f.max, ...(f.of && { enum: f.of }) }),
   number: () => ({ type: 'number' }),
   date: () => ({ type: 'string', format: 'date' }),
+  list: (f) => ({ type: 'array', maxItems: f.most, items: TYPES[f.of.kind](f.of) }),
   lines: (f) => ({ type: 'array', maxItems: 40, items: schema(f.fields) }),
 };
 function schema(fields) {
@@ -620,6 +786,7 @@ function describe() {
     paths[path] ??= {};
     paths[path][r.method.toLowerCase()] = {
       summary: r.about,
+      ...(r.needs && r.needs !== NOBODY && { description: `Rights it takes: ${r.needs.replace(' ', ', ')}` }),
       parameters: [
         ...(path.includes('{id}') ? [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }] : []),
         ...Object.entries(r.query).map(([name, about]) => ({ name, in: 'query', description: about, schema: { type: 'string' } })),
@@ -629,7 +796,7 @@ function describe() {
         [r.made ? 201 : 200]: { description: 'Done' },
         ...(r.body && { 422: { description: 'What is wrong, as {message, field}' } }),
       },
-      ...(r.needs === '' && { security: [] }),
+      ...(r.needs === NOBODY && { security: [] }),
     };
   }
   return {
@@ -644,22 +811,48 @@ function describe() {
 
 // ---- Running a route --------------------------------------------
 
-function mustBeAllowed(needs, user) {
-  if (!needs) return;
+const mayAll = (user, needs) => !needs || needs.split(' ').every((right) => user.rights.has(right));
+
+function mustBeAllowed(route, user) {
+  if (route.needs === NOBODY) return;
   if (!user) throw new Problem(401, 'Sign in first.');
-  if (needs === 'S' && user.kind !== 'S') throw new Problem(403, 'Do this on the web page, not with a token.');
-  if (needs === 'U' && user.role === 'V') throw new Problem(403, 'You may look, but not change anything.');
-  if (needs === 'A' && user.role !== 'A') throw new Problem(403, 'Only a Keel administrator may do this.');
+  if (route.browser && user.kind !== 'S') throw new Problem(403, 'Do this on the web page, not with a token.');
+  const lacks = route.needs.split(' ').find((right) => right && !user.rights.has(right));
+  if (lacks) {
+    const name = user.names.get(lacks) || lacks;
+    throw new Problem(403, `Your roles don't let you ${name[0].toLowerCase()}${name.slice(1)}.`);
+  }
+}
+
+// The amounts someone may not see are taken out of all they get
+function withoutHidden(value, gone) {
+  if (Array.isArray(value)) return value.map((one) => withoutHidden(one, gone));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).filter(([name]) => !gone.has(name)).map(([name, v]) => [name, withoutHidden(v, gone)]));
+}
+
+// and may not be sent either, so that nobody changes what they can't see
+function refuseHidden(body, gone) {
+  for (const [name, value] of Object.entries(body)) {
+    if (gone.has(name) && value !== undefined && value !== null && value !== '') {
+      throw new Problem(403, `Your roles don't let you see or set ${name}. Leave it out.`, name);
+    }
+    if (Array.isArray(value)) for (const line of value) if (line && typeof line === 'object') refuseHidden(line, gone);
+  }
 }
 
 // Every call comes through here, from the REST API and from MCP
-function perform(route, user, path, query, body) {
-  mustBeAllowed(route.needs, user);
+async function perform(route, user, path, query, body) {
+  mustBeAllowed(route, user);
   for (const name of Object.keys(query)) {
     if (!Object.hasOwn(route.query, name)) throw new Problem(422, `There is no option called ${name.slice(0, 40)}.`);
     if (query[name].length > 40) throw new Problem(422, 'Search for something shorter.', name);
   }
-  return route.run({ user, query, params: route.pattern.exec(path).groups || {}, body: check(route.body || {}, body) });
+  const gone = new Set(Object.keys(route.hide).filter((name) => !user.rights.has(route.hide[name])));
+  const clean = check(route.body || {}, body);
+  if (gone.size) refuseHidden(body, gone);
+  const out = await route.run({ user, query, params: route.pattern.exec(path).groups || {}, body: clean });
+  return gone.size ? withoutHidden(out, gone) : out;
 }
 
-module.exports = { routes, describe, schema, mustBeAllowed, perform };
+module.exports = { routes, ARCHIVES, describe, schema, mustBeAllowed, perform };

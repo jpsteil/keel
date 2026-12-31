@@ -10,6 +10,7 @@ dcl-f KLPURD workstn extdesc('KLPURD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLPUR_H
 
@@ -26,6 +27,7 @@ dcl-ds ind len(99) qualified;
   addNew    ind pos(6);
   toggle    ind pos(7);
   doIt      ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -48,6 +50,10 @@ dcl-ds ind len(99) qualified;
   badVend   ind pos(70);
   badDate   ind pos(71);
   badRcDate ind pos(72);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -66,12 +72,17 @@ dcl-s badRow    int(10);
 dcl-s loaded    varchar(40);
 dcl-s only      char(1) inz(' ');
 dcl-s message   varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed    ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -90,6 +101,10 @@ dow not ind.exit;
   endif;
 
   select;
+    when ind.archives;
+      archived = not archived;
+      TOPREC = 1;
+      loadList();
     when ind.addNew;
       showOrder('A': 0);
       if not ind.exit;
@@ -129,7 +144,8 @@ dcl-proc loadList;
     CTITLE = 'Keel - Open purchase orders';
   endif;
 
-  result = po_listOpen(loaded: only);
+  archivedNote();
+  result = po_listOpen(loaded: only: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -186,7 +202,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ORSFL;
-    ind.badOption = (%check(' 2457': SOPT) > 0);
+    ind.badOption = (%check(' 23457': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -222,6 +238,8 @@ dcl-proc processOptions;
     didOne = *on;
     TOPREC = rrn;
     select;
+      when SOPT = '3';
+        archiveOne('pos': SID);
       when SOPT = '2';
         showOrder('C': SID);
       when SOPT = '4';
@@ -265,11 +283,16 @@ dcl-proc showOrder;
   dcl-s typing ind;
 
   typing = (mode = 'A' or mode = 'C');
-  if mode = 'V';
-    result = user_may('V');
-  else;
-    result = user_may('C');
-  endif;
+  select;
+    when mode = 'A';
+      result = user_may('pos.add');
+    when mode = 'C';
+      result = user_may('pos.change');
+    when mode = 'X';
+      result = user_may('pos.cancel');
+    other;
+      result = user_may('pos.see');
+  endsl;
   if not result.ok;
     fail(result.message);
     return;
@@ -563,7 +586,7 @@ dcl-proc receiveOrder;
   dcl-ds rcpt likeds(rcpt_t);
   dcl-s qtys packed(13: 3) dim(40);
 
-  result = user_may('C');
+  result = user_may('pos.receive');
   if result.ok;
     result = po_get(id: order: lines: lineCount);
   endif;
@@ -653,3 +676,5 @@ dcl-proc receiveOrder;
     ind.badRcpt = *off;
   enddo;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

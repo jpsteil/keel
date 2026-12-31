@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLBILL_H
 
@@ -11,6 +12,8 @@ dcl-ds rec likeds(bill_t);
 dcl-ds old likeds(due_t);
 dcl-s wanted  varchar(40);
 dcl-s wantAll char(1);
+dcl-s seeCost ind;
+dcl-s wantLive char(1);
 
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -22,10 +25,22 @@ dcl-proc bill_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('bills.see');
+  if result.ok;
+    result = readBill(id: bill);
   endif;
+  if result.ok and not user_can('money.cost');
+    hideBill(bill);
+  endif;
+  return result;
+end-proc;
+
+// Without the right or the hiding, for use in here
+dcl-proc readBill;
+  dcl-pi *n likeds(result_t);
+    id  int(10) value;
+    bill likeds(bill_t);
+  end-pi;
 
   exec sql select v.id, v.vendid, c.name, v.rcptid, s.poid, v.vendref,
                   v.billdate, v.duedate, v.goods, v.freight, v.total, v.paid,
@@ -46,6 +61,17 @@ dcl-proc bill_get export;
   return fine();
 end-proc;
 
+dcl-proc hideBill;
+  dcl-pi *n;
+    bill likeds(bill_t);
+  end-pi;
+
+  bill.goods = 0;
+  bill.freight = 0;
+  bill.total = 0;
+  bill.paid = 0;
+end-proc;
+
 // ---------------------------------------------------------------
 dcl-proc bill_post export;
   dcl-pi *n likeds(result_t);
@@ -53,7 +79,7 @@ dcl-proc bill_post export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('bills.add');
   if not result.ok;
     return result;
   endif;
@@ -150,10 +176,10 @@ dcl-proc writeBill;
   entry.entrydate = rec.billdate;
   entry.descr = 'Bill ' + %char(rec.id) + ', ' + rec.vendref;
   entry.source = 'BILL';
-  addLine(lines: count: ACCT_UNBILLED: expected);
-  addLine(lines: count: ACCT_PRICEDIFF: rec.goods - expected);
-  addLine(lines: count: ACCT_FREIGHTIN: rec.freight);
-  addLine(lines: count: ACCT_PAYABLE: -rec.total);
+  addLine(lines: count: set_acct('UNBILLED'): expected);
+  addLine(lines: count: set_acct('PRICEDIFF'): rec.goods - expected);
+  addLine(lines: count: set_acct('FREIGHTIN'): rec.freight);
+  addLine(lines: count: set_acct('PAYABLE'): -rec.total);
   result = acct_add(entry: lines: count);
   if not result.ok;
     if result.field = 'entrydate';
@@ -196,7 +222,7 @@ dcl-proc bill_pay export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('bills.pay');
   if not result.ok;
     return result;
   elseif amount <= 0;
@@ -237,14 +263,14 @@ dcl-proc writePayment;
   if sqlcode < 0;
     return sqlProblem('pay the bill');
   elseif sqlcode = 100;
-    result = bill_get(id: bill);
+    result = readBill(id: bill);
     if result.ok;
       result = problem('amount': 'Only ' + %char(bill.total - bill.paid)
                                + ' is still owed.');
     endif;
     return result;
   endif;
-  result = bill_get(id: bill);
+  result = readBill(id: bill);
   if not result.ok;
     return result;
   elseif paydate < bill.billdate;
@@ -260,9 +286,9 @@ dcl-proc writePayment;
     entry.descr += ', ' + note;
   endif;
   entry.source = 'BILL';
-  lines(1).acctno = ACCT_PAYABLE;
+  lines(1).acctno = set_acct('PAYABLE');
   lines(1).amount = amount;
-  lines(2).acctno = ACCT_CASH;
+  lines(2).acctno = set_acct('CASH');
   lines(2).amount = -amount;
   result = acct_add(entry: lines: 2);
   if not result.ok;
@@ -287,12 +313,20 @@ dcl-proc bill_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
     unpaid ind value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('bills.see');
   if not result.ok;
     return result;
+  endif;
+  seeCost = user_can('money.cost');
+  wantLive = 'Y';
+  if %parms >= 3;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wanted = %upper(%trim(search));
   wantAll = 'Y';
@@ -307,7 +341,8 @@ dcl-proc bill_listOpen export;
       from klbill v
       join klvend c on c.id = v.vendid
       join klrcpt s on s.id = v.rcptid
-     where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
+     where v.active = :wantLive
+       and (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantAll = 'Y' or v.paid < v.total)
      order by v.id desc
      for read only
@@ -331,6 +366,9 @@ dcl-proc bill_listNext export;
     return *off;
   endif;
   bill = rec;
+  if not seeCost;
+    hideBill(bill);
+  endif;
   return *on;
 end-proc;
 
@@ -343,7 +381,10 @@ dcl-proc bill_agedOpen export;
   dcl-pi *n likeds(result_t) end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('bills.see');
+  if result.ok;
+    result = user_may('money.cost');
+  endif;
   if not result.ok;
     return result;
   endif;

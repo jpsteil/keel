@@ -60,7 +60,7 @@ if result.ok and item.type <> 'M';
   PMSG = 'This item is bought, so it has no parts list. Change its type '
        + 'to M first.';
 elseif result.ok;
-  result = user_may('C');
+  result = user_may('items.parts');
   ind.readOnly = not result.ok;
 else;
   ind.readOnly = *on;

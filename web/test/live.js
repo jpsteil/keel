@@ -2,14 +2,15 @@
 // Tries the whole API against the real Db2 and RPG on IBM i:
 //   node test/live.js [folder to save sample answers in]
 // with KEEL_LIB set, if Keel's library isn't KEEL.
-// It runs its own server on another port, as temporary Keel users that it
-// removes at the end. The orders it makes stay, with Ref "API TEST".
+// It runs its own server on another port, as temporary Keel users and roles
+// that it removes at the end. The orders it makes stay, with Ref "API TEST".
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const db = require('../db');
+const { routes } = require('../api');
 
 const PORT = 8411;
 const base = `http://127.0.0.1:${PORT}`;
@@ -33,12 +34,13 @@ async function call(who, method, where, body, headers = {}) {
 }
 
 // A user who has signed in the way real ones do: a code, then a password
-async function newUser(role) {
+async function newUser(...roles) {
   const username = `test.${random().slice(0, 10)}`;
-  await db.change('INSERT INTO KLUSER (USERNAME, NAME, ROLE, CHANGEDBY) VALUES (?, ?, ?, ?)', [username, 'API test', role, 'api test']);
+  await db.change('INSERT INTO KLUSER (USERNAME, NAME, CHANGEDBY) VALUES (?, ?, ?)', [username, 'API test', 'api test']);
   const [{ id }] = await db.query('SELECT ID FROM KLUSER WHERE USERNAME = ?', [username]);
   const user = { id: Number(id), username, password: random() };
   made.push(user);
+  for (const role of roles) await db.change('INSERT INTO KLUSERRL (USERID, ROLEID) SELECT CAST(? AS INTEGER), ID FROM KLROLE WHERE NAME = ?', [user.id, role]);
   const code = random().slice(0, 12).toUpperCase();
   await db.change('INSERT INTO KLWEBPW (USERID, CODEHASH, CODEUNTIL) VALUES (?, ?, CURRENT TIMESTAMP + 1 HOUR)', [user.id, sha256(code).toUpperCase()]);
   const bad = await call({}, 'POST', '/api/password', { username, code: 'WRONGCODE234', password: user.password });
@@ -55,6 +57,7 @@ async function newUser(role) {
   return user;
 }
 const made = [];
+const madeRoles = [];
 
 async function main() {
   const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, KEEL_PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -68,6 +71,7 @@ async function main() {
       await db.change('DELETE FROM KLWEBPW WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLUSER WHERE ID = ? AND CHANGEDBY = ?', [id, 'api test']);
     }
+    for (const id of madeRoles) await db.change("DELETE FROM KLROLE WHERE ID = ? AND NAME LIKE 'test.%'", [id]);
   }
   console.log(`${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
@@ -126,10 +130,10 @@ async function mcp(admin, viewer, tokens, day, vendor, lamp) {
   // A viewer sees and does only what they may
   const asViewer = { token: tokens.viewer };
   const seen = (await ask('tools/list', {}, asViewer)).body.result.tools.map((t) => t.name);
-  ok('viewer\'s tools', seen.join() === 'overview,find,get', seen);
+  ok('viewer\'s tools', seen.join() === 'overview,find,get,settings', seen);
   await good('find', { what: 'items' }, (r) => r.rows.length > 3, asViewer);
   for (const [name, args] of [['add_customer', { name: 'No' }], ['change_customer', { id: 1, name: 'No' }], ['ship_order', { id: 1, date: day }]]) {
-    await refused(name, args, 'You may look', asViewer);
+    await refused(name, args, 'roles don\'t let you', asViewer);
   }
 
   // Looking
@@ -163,7 +167,7 @@ async function mcp(admin, viewer, tokens, day, vendor, lamp) {
   const order = await good('add_order', { custid: c.id, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 2, price: 45 }, { sku: 'LAMP-DESK', qty: 1, price: 40 }] }, (r) => r.total === 130 && r.status === 'O');
   await good('change_order', { id: order.id, ref: 'API TEST 2' }, (r) => r.ref === 'API TEST 2' && r.total === 130 && r.lines.length === 2);
   await refused('add_order', { custid: c.id, date: day }, 'at least one line');
-  await good('ship_order', { id: order.id, date: day, lines: [{ sku: 'LAMP-DESK', qty: 2.5 }] }, (r) => r.lines.map((l) => l.qty).join() === '2,0.5');
+  const part = await good('ship_order', { id: order.id, date: day, lines: [{ sku: 'LAMP-DESK', qty: 2.5 }] }, (r) => r.lines.map((l) => l.qty).join() === '2,0.5');
   const ship = await good('ship_order', { id: order.id, date: day }, (r) => r.lines.length === 1 && r.lines[0].qty === 0.5);
   const invoice = await good('invoice_shipment', { id: ship.id, date: day }, (r) => r.total === 21);
   await refused('take_payment', { id: invoice.id, date: day, amount: 22 }, 'amount');
@@ -173,7 +177,183 @@ async function mcp(admin, viewer, tokens, day, vendor, lamp) {
   await good('cancel_work_order', { id: work.id }, (r) => r.status === 'X');
   const entry = await good('post_journal_entry', { date: day, descr: 'API test', lines: [{ acctno: 6300, debit: 1 }, { acctno: 1000, credit: 1 }] }, (r) => r.total === 1);
   await good('reverse_journal_entry', { id: entry.id, date: day }, (r) => r.reverses === entry.id);
-  await good('change_customer', { id: c.id, active: 'N' }, (r) => r.active === 'N');
+  await refused('change_customer', { id: c.id, active: 'N' }, 'Use archive');
+  await good('get', { what: 'picking_list', id: await openOrder(admin, c.id, day) }, (r) => r.lines[0].leftqty === 1 && r.lines[0].price === undefined);
+  await good('settings', {}, (r) => r.accounts.length === 14 && r.library === db.LIBRARY);
+
+  // Credit, void and archive
+  await refused('credit_invoice', { id: invoice.id, kind: 'C', date: day, reason: 'API test', goods: 500 }, 'goods');
+  await good('credit_invoice', { id: invoice.id, kind: 'C', date: day, reason: 'API test', goods: 5 }, (r) => r.credited === 5.25 && r.paid === 15.75 && r.owed === 0 && r.credits[0].refund === 5.25);
+  await good('archive', { what: 'invoice', id: invoice.id }, (r) => r.active === 'N');
+  await refused('archive', { what: 'invoice', id: invoice.id }, 'archived already');
+  await good('find', { what: 'invoices', archived: 'Y' }, (r) => r.rows.some((row) => row.id === invoice.id));
+  await good('archive', { what: 'invoice', id: invoice.id, bring_back: true }, (r) => r.active === 'Y');
+  await refused('archive', { what: 'users', id: 1 }, 'what must be');
+  const other = await good('invoice_shipment', { id: part.id, date: day }, (r) => r.total === 115.5);
+  await good('credit_invoice', { id: other.id, kind: 'V', date: day, reason: 'API test', restock: 'Y' }, (r) => r.owed === 0 && r.credited === 115.5);
+  await refused('archive', { what: 'customer', id: c.id }, 'open orders');
+  await call(admin.auth, 'POST', `/api/orders/${opened[0]}/cancel`);
+  await good('archive', { what: 'customer', id: c.id }, (r) => r.active === 'N');
+}
+
+// An open order for one lamp, to look at and then cancel
+const opened = [];
+async function openOrder(who, custid, day) {
+  const { body } = await call(who.auth, 'POST', '/api/orders', { custid, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 1, price: 45 }] });
+  opened.push(body.id);
+  return body.id;
+}
+
+const MONEY = new Set('price cost value total freight goods tax paid credited owed amount refund creditlim balance debit credit unitcost notdue to30 to60 over60 cash owedtous owedtouslate weowe weowelate stockvalue'.split(' '));
+function amountsIn(value) {
+  if (Array.isArray(value)) return value.flatMap(amountsIn);
+  if (value === null || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([name, v]) => [...(MONEY.has(name) ? [name] : []), ...amountsIn(v)]);
+}
+
+// Roles: who may do what, and see which amounts
+async function access(admin, day, vendor, lamp) {
+  const A = admin.auth;
+  const newRole = async (rights, more = {}) => {
+    const { status, body } = await call(A, 'POST', '/api/roles', { name: `test.${random().slice(0, 10)}`, about: 'API test', rights, ...more });
+    ok(`role with ${rights.slice(0, 3)}`, status === 201, body);
+    if (body.id) madeRoles.push(body.id);
+    return body;
+  };
+
+  // Someone with no roles can do nothing, here and in RPG
+  const nobody = await newUser();
+  for (const route of routes.filter((x) => !['', 'nobody'].includes(x.needs))) {
+    const got = await call(nobody.auth, route.method, `/api${route.path.replace(/:id/, '1')}`, route.method === 'GET' ? undefined : {});
+    ok(`no roles, ${route.method} ${route.path}`, got.status === 403 && /roles don't let you/.test(got.body.message), got);
+  }
+  // Every field there is, as RPG reads what it knows and it can't be null
+  const names = 'name contact phone email address city region postcode sku unit username ibmiuser about taxno ref carrier tracking'.split(' ');
+  const full = JSON.stringify({
+    ...Object.fromEntries(names.map((name) => [name, 'x'])), id: 1, party: 1, descr: 'customers', kind: 'A', type: 'A', active: 'Y', acctno: 1000, date: day,
+    creditlim: 1, taxrate: 1, terms: 1, invdays: 1, price: 1, reorder: 1, qty: 1, amount: 1, unitcost: 1, freight: 1, changed: '2026-01-01-00.00.00.000000', lines: [],
+  });
+  for (const action of ['cust.save', 'vend.save', 'item.save', 'acct.add', 'acct.save', 'user.save', 'role.save', 'set.save', 'arch.set', 'inv.credit', 'user.code', 'item.stock', 'bom.save',
+    'entry.post', 'entry.reverse', 'order.save', 'order.cancel', 'order.release', 'ship.post', 'inv.post', 'inv.pay', 'po.save', 'po.cancel', 'rcpt.post', 'bill.post', 'bill.pay', 'work.add', 'work.issue', 'work.finish', 'work.cancel']) {
+    const [got] = await db.query('CALL KLAPI(?, ?, ?)', [nobody.id, action, full]);
+    ok(`no roles, RPG ${action}`, got.ok === 'N' && /roles don't let you/.test(got.message), got);
+  }
+  ok('no roles, no summary', JSON.stringify((await call(nobody.auth, 'GET', '/api/summary')).body) === '{}');
+  ok('no roles, no rights', (await call(nobody.auth, 'GET', '/api/session')).body.rights.length === 0);
+
+  // Everything but the amounts
+  const all = (await call(A, 'GET', '/api/rights')).body;
+  const sees = await newRole(all.map((x) => x.code).filter((code) => code.endsWith('.see')));
+  ok('role saved as asked', sees.rights.length === 13 && sees.rights.every((code) => code.endsWith('.see')), sees);
+  const looker = await newUser(sees.name);
+  const L = looker.auth;
+  for (const name of ['summary', 'customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries']) {
+    const { status, body } = await call(L, 'GET', `/api/${name}`);
+    ok(`no amounts in ${name}`, status === 200 && amountsIn(body).length === 0, amountsIn(body).slice(0, 5));
+    for (const row of (Array.isArray(body) ? body.slice(0, 3) : [])) {
+      const one = await call(L, 'GET', `/api/${name}/${row.id ?? row.acctno}`);
+      ok(`no amounts in one of ${name}`, one.status === 200 && amountsIn(one.body).length === 0, amountsIn(one.body));
+    }
+  }
+  ok('no amounts in movements', amountsIn((await call(L, 'GET', `/api/items/${lamp.id}/movements`)).body).length === 0);
+  for (const name of ['receivables', 'payables', 'balances', 'users', 'roles', 'rights']) ok(`${name} refused`, (await call(L, 'GET', `/api/${name}`)).status === 403);
+
+  // Purchasing: one works orders, another can also make items. Rights add up
+  const buyer = await newUser('Purchasing');
+  const both = await newUser('Purchasing', 'Production');
+  const po = await call(buyer.auth, 'POST', '/api/purchase-orders', { vendid: vendor.id, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 1, cost: 20 }] });
+  ok('buyer adds an order', po.status === 201 && po.body.total === 20, po);
+  ok('buyer cancels it', (await call(buyer.auth, 'POST', `/api/purchase-orders/${po.body.id}/cancel`)).body.status === 'X');
+  ok('buyer archives it', (await call(buyer.auth, 'POST', `/api/purchase-orders/${po.body.id}/archive`)).body.active === 'N');
+  ok('buyer adds no item', (await call(buyer.auth, 'POST', '/api/items', { sku: 'NO', name: 'No' })).status === 403);
+  ok('buyer sees no price', (await call(buyer.auth, 'GET', `/api/items/${lamp.id}`)).body.price === undefined);
+  ok('buyer sees cost', (await call(buyer.auth, 'GET', `/api/items/${lamp.id}`)).body.cost > 0);
+  ok('buyer sees no customers', (await call(buyer.auth, 'GET', '/api/customers')).status === 403);
+  ok('buyer has no work orders', (await call(buyer.auth, 'GET', '/api/work-orders')).status === 403);
+  ok('two roles add up', (await call(both.auth, 'GET', '/api/work-orders')).status === 200 && (await call(both.auth, 'GET', '/api/purchase-orders')).status === 200);
+
+  // What someone can't see, they can't send, and it isn't lost when they save
+  const clerkRole = await newRole(['customers.change', 'customers.add', 'items.change']);
+  ok('needed rights added', clerkRole.rights.includes('customers.see') && clerkRole.rights.includes('items.see'), clerkRole);
+  const clerk = await newUser(clerkRole.name);
+  const cust = (await call(A, 'POST', '/api/customers', { name: 'Hidden limit test', creditlim: 777, taxrate: 1 })).body;
+  const seen = (await call(clerk.auth, 'GET', `/api/customers/${cust.id}`)).body;
+  ok('credit limit not seen', seen.creditlim === undefined && seen.taxrate === 1, seen);
+  const { id: _, changedby: __, ...back } = seen;
+  const kept = await call(clerk.auth, 'PUT', `/api/customers/${cust.id}`, { ...back, city: 'Fargo' });
+  ok('saved without it', kept.status === 200 && kept.body.city === 'Fargo' && kept.body.creditlim === undefined, kept);
+  const after = (await call(A, 'GET', `/api/customers/${cust.id}`)).body;
+  ok('credit limit kept', after.creditlim === 777, after);
+  const sent = await call(clerk.auth, 'PUT', `/api/customers/${cust.id}`, { ...back, changed: after.changed, creditlim: 9999 });
+  ok('credit limit can\'t be sent', sent.status === 403 && sent.body.field === 'creditlim', sent);
+  const price = (await call(A, 'GET', `/api/items/${lamp.id}`)).body;
+  const { id: i1, changedby: i2, onhand: i3, ...item } = (await call(clerk.auth, 'GET', `/api/items/${lamp.id}`)).body;
+  ok('item saved without price', (await call(clerk.auth, 'PUT', `/api/items/${lamp.id}`, item)).status === 200);
+  ok('price kept', (await call(A, 'GET', `/api/items/${lamp.id}`)).body.price === price.price);
+  ok('clerk may not archive', (await call(clerk.auth, 'POST', `/api/customers/${cust.id}/archive`)).status === 403);
+  const sly = await call(clerk.auth, 'PUT', `/api/customers/${cust.id}`, { ...back, changed: after.changed, active: 'N' });
+  ok('nor by saving', sly.status === 422 && /archive/.test(sly.body.message), sly);
+  ok('customer archived', (await call(A, 'POST', `/api/customers/${cust.id}/archive`)).body.active === 'N');
+  const list = async (query) => (await call(A, 'GET', `/api/customers${query}`)).body.some((x) => x.id === cust.id);
+  ok('archived is out of the list', !(await list('')) && await list('?archived=Y'));
+  ok('brought back', (await call(A, 'POST', `/api/customers/${cust.id}/restore`)).body.active === 'Y' && await list(''));
+  await call(A, 'POST', `/api/customers/${cust.id}/archive`);
+
+  // Changing a role works at once, and AI tools follow it
+  const token = (await call(admin.auth, 'POST', '/api/roles', { name: `test.${random().slice(0, 10)}`, rights: ['tokens.make', 'items.see'] })).body;
+  madeRoles.push(token.id);
+  const maker = await newUser(token.name);
+  const T = { Authorization: `Bearer ${(await call(maker.auth, 'POST', '/api/tokens', { name: 't' })).body.token}` };
+  const toolList = async () => (await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools;
+  const before = await toolList();
+  ok('tools by right', before.map((t) => t.name).join() === 'overview,find,get' && before[1].inputSchema.properties.what.enum.join() === 'items', before);
+  const find = await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { what: 'items' } } });
+  ok('no amounts for AI', amountsIn(JSON.parse(find.body.result.content[0].text)).length === 0 && !find.body.result.isError, find);
+  const other = await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { what: 'customers' } } });
+  ok('AI refused the rest', other.body.result.isError && /roles don't let you/.test(other.body.result.content[0].text), other);
+  const wider = await call(A, 'PUT', `/api/roles/${token.id}`, { name: token.name, about: '', active: 'Y', rights: ['items.see', 'items.change'], changed: token.changed });
+  ok('role changed', wider.status === 200, wider);
+  ok('AI tools follow at once', (await toolList()).some((t) => t.name === 'change_item'));
+  await call(A, 'PUT', `/api/roles/${token.id}`, { name: token.name, about: '', active: 'N', rights: ['items.see'], changed: wider.body.changed });
+  ok('inactive role gives nothing', (await call(T, 'GET', '/api/items')).status === 403);
+
+  // Roles and users themselves
+  const adminRole = (await call(A, 'GET', '/api/roles')).body.find((x) => x.isadmin === 'Y');
+  const cut = await call(A, 'PUT', `/api/roles/${adminRole.id}`, { name: adminRole.name, about: '', active: 'Y', rights: ['items.see'], changed: adminRole.changed });
+  ok('administrator role stays', cut.status === 422, cut);
+  ok('no such right', (await call(A, 'POST', '/api/roles', { name: 'test.no', rights: ['items.eat'] })).body.field === 'rights');
+  ok('admin can\'t be given', (await call(A, 'POST', '/api/roles', { name: 'test.no', rights: ['admin'] })).body.field === 'rights');
+  ok('no such role', (await call(A, 'POST', '/api/users', { username: 'test.no', name: 'x', roles: [999999] })).body.field === 'roles');
+  const { id: uid, web, changedby, rolenames, ...user } = (await call(A, 'GET', `/api/users/${clerk.id}`)).body;
+  ok('user has role', user.roles.join() === String(clerkRole.id), user);
+  const two = await call(A, 'PUT', `/api/users/${uid}`, { ...user, roles: [...user.roles, sees.id] });
+  ok('second role given', two.status === 200 && two.body.roles.length === 2, two);
+  ok('and works', (await call(clerk.auth, 'GET', '/api/orders')).status === 200);
+  // As this user was changed through Keel, say again that it is a test one
+  await db.change('UPDATE KLUSER SET CHANGEDBY = ? WHERE ID = ?', ['api test', uid]);
+}
+
+// Settings are changed and then put back
+async function settings(admin) {
+  const A = admin.auth;
+  const { library, changedby, ...was } = (await call(A, 'GET', '/api/settings')).body;
+  const bare = (s) => ({ ...s, accounts: s.accounts.map(({ code, acctno }) => ({ code, acctno })) });
+  const now = await call(A, 'PUT', '/api/settings', { ...bare(was), name: 'API test', invdays: 14 });
+  try {
+    ok('settings saved', now.status === 200 && now.body.name === 'API test' && now.body.invdays === 14, now);
+    ok('page is told', (await call(A, 'GET', '/api/session')).body.company.name === 'API test');
+    ok('old copy of settings refused', (await call(A, 'PUT', '/api/settings', { ...bare(was), name: 'x' })).status === 422);
+    ok('bad days refused', (await call(A, 'PUT', '/api/settings', { ...bare(was), changed: now.body.changed, invdays: 999 })).body.field === 'invdays');
+    const wrong = bare({ ...was, changed: now.body.changed });
+    wrong.accounts[0].acctno = 4000;
+    const account = await call(A, 'PUT', '/api/settings', wrong);
+    ok('wrong account refused', account.status === 422 && account.body.field === 'line1', account);
+  } finally {
+    const { changed } = (await call(A, 'GET', '/api/settings')).body;
+    const back = await call(A, 'PUT', '/api/settings', { ...bare(was), changed });
+    ok('settings put back', back.status === 200 && back.body.name === was.name && back.body.invdays === was.invdays, back);
+    await db.change('UPDATE KLSET SET CHANGEDBY = ?', [changedby]);
+  }
 }
 
 async function tests() {
@@ -184,8 +364,8 @@ async function tests() {
   ok('made-up token refused', (await call({ Authorization: `Bearer keel_${'0'.repeat(64)}` }, 'GET', '/api/customers')).status === 401);
   ok('openapi', (await call({}, 'GET', '/api/openapi.json')).body.openapi === '3.1.0');
 
-  const admin = await newUser('A');
-  const viewer = await newUser('V');
+  const admin = await newUser('Administrator');
+  const viewer = await newUser('View only');
   const A = admin.auth;
 
   // Who may do what
@@ -216,7 +396,7 @@ async function tests() {
   const day = (await keep('/session')).today;
   await keep('/summary');
   const looks = async () => {
-    for (const name of ['customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries', 'users']) {
+    for (const name of ['customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries', 'users', 'roles']) {
       const list = await keep(`/${name}`);
       ok(`${name} listed`, list.length > 0, list);
       for (const row of list.slice(0, 6)) {
@@ -337,15 +517,50 @@ async function tests() {
   const locked = await call({}, 'POST', '/api/session', { username: viewer.username, password: 'wrong' });
   ok('locked after five tries', locked.status === 429, locked);
 
-  // The customer has orders, so it stays, but out of the way
-  const { id: _id, changedby: _by, ...last } = (await call(A, 'GET', `/api/customers/${cid}`)).body;
-  ok('customer made inactive', (await call(A, 'PUT', `/api/customers/${cid}`, { ...last, active: 'N' })).body.active === 'N');
+  // Archiving waits for unfinished business
+  const unpaid = await call(A, 'POST', `/api/customers/${cid}/archive`);
+  ok('customer who owes isn\'t archived', unpaid.status === 422 && /unpaid/.test(unpaid.body.message), unpaid);
+  ok('unpaid invoice isn\'t archived', (await call(A, 'POST', `/api/invoices/${invoice.body.id}/archive`)).status === 422);
 
+  // Credit part, with its tax: 33.02 is owed
+  const credit = await call(A, 'POST', `/api/invoices/${invoice.body.id}/credit`, { kind: 'C', date: day, reason: 'API test', goods: 20, freight: 8 });
+  ok('credited', credit.status === 201 && credit.body.credited === 29.1 && credit.body.owed === 3.92 && credit.body.credits[0].tax === 1.1 && credit.body.credits[0].refund === 0, credit);
+  ok('no reason refused', (await call(A, 'POST', `/api/invoices/${invoice.body.id}/credit`, { kind: 'C', date: day, goods: 1 })).body.field === 'reason');
+  ok('void after credit refused', (await call(A, 'POST', `/api/invoices/${invoice.body.id}/credit`, { kind: 'V', date: day, reason: 'x' })).status === 422);
+  ok('more than is left refused', (await call(A, 'POST', `/api/invoices/${invoice.body.id}/credit`, { kind: 'C', date: day, reason: 'x', goods: 99 })).body.field === 'goods');
+  await call(A, 'POST', `/api/invoices/${invoice.body.id}/payments`, { date: day, amount: 3.92, ref: 'API TEST' });
+
+  // Void one whole, with the goods back in stock
+  const stockOf = async () => (await call(A, 'GET', `/api/items/${lamp.id}`)).body;
+  const o2 = (await call(A, 'POST', '/api/orders', { custid: cid, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 1, price: 45 }] })).body;
+  const had = await stockOf();
+  const pick = await call(A, 'GET', `/api/orders/${o2.id}/picking`);
+  ok('picking list', pick.body.lines.length === 1 && pick.body.lines[0].leftqty === 1 && pick.body.lines[0].onhand === had.onhand && amountsIn(pick.body).length === 0, pick);
+  const s2 = (await call(A, 'POST', `/api/orders/${o2.id}/ship`, { date: day, lines: [{ qty: 1 }] })).body;
+  ok('nothing to pick', (await call(A, 'GET', `/api/orders/${o2.id}/picking`)).status === 422);
+  ok('uninvoiced shipment isn\'t archived', (await call(A, 'POST', `/api/shipments/${s2.id}/archive`)).status === 422);
+  const v2 = (await call(A, 'POST', `/api/shipments/${s2.id}/invoice`, { date: day })).body;
+  ok('void with an amount refused', (await call(A, 'POST', `/api/invoices/${v2.id}/credit`, { kind: 'V', date: day, reason: 'x', goods: 1 })).body.field === 'goods');
+  const voided = await call(A, 'POST', `/api/invoices/${v2.id}/credit`, { kind: 'V', date: day, reason: 'API test', restock: 'Y' });
+  ok('voided', voided.status === 201 && voided.body.owed === 0 && voided.body.credited === v2.total && voided.body.credits[0].restock === 'Y', voided);
+  const has = await stockOf();
+  ok('goods back in stock', has.onhand === had.onhand && Math.abs(has.value - had.value) < 0.011, [had, has]);
+  for (const where of [`invoices/${v2.id}`, `shipments/${s2.id}`, `orders/${o2.id}`]) {
+    const gone = await call(A, 'POST', `/api/${where}/archive`);
+    ok(`${where} archived`, gone.status === 200 && gone.body.active === 'N', gone);
+  }
+  const customerGone = await call(A, 'POST', `/api/customers/${cid}/archive`);
+  ok('customer archived', customerGone.body.active === 'N', customerGone);
+  ok('stocked item isn\'t archived', (await call(A, 'POST', `/api/items/${lamp.id}/archive`)).status === 422);
+  ok('account in use isn\'t archived', (await call(A, 'POST', '/api/accounts/1000/archive')).status === 422);
+
+  await access(admin, day, vendor, lamp);
+  await settings(admin);
   await mcp(admin, viewer, token2, day, vendor, lamp);
   await looks();
   const [sums] = await db.query(`SELECT (SELECT SUM(AMOUNT) FROM KLLINE) AS ALL_LINES,
     (SELECT SUM(VALUE) FROM KLSTOCK) - (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 1200) AS STOCK,
-    (SELECT SUM(TOTAL - PAID) FROM KLINV) - (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 1100) AS OWED,
+    (SELECT SUM(TOTAL - PAID - CREDITED) FROM KLINV) - (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 1100) AS OWED,
     (SELECT SUM(TOTAL - PAID) FROM KLBILL) + (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 2000) AS WEOWE
     FROM SYSIBM.SYSDUMMY1`);
   ok('books tie out', Object.values(sums).every((v) => Number(v) === 0), sums);

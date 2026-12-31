@@ -13,12 +13,15 @@
      A            SDUE          10A  O  7 40
      A  41                                  COLOR(RED)
      A            STOTAL        11Y 2O  7 51EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A            SOWED         11Y 2O  7 66EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A          R IVCTL                     SFLCTL(IVSFL)
      A                                      SFLSIZ(0015)
      A                                      SFLPAG(0014)
      A                                      OVERLAY
      A                                      CA07(07)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -30,7 +33,8 @@
      A            CTITLE        28A  O  1 29COLOR(WHT)
      A                                  3  3'Search by customer  .'
      A            CSEARCH       30A  B  3 25DSPATR(UL)
-     A                                  4  5'5=Display   8=Take a payment'
+     A                                  4  5'3=Archive   5=Display   8=Take a p-
+     A                                      ayment   9=Credit or void'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)
@@ -40,13 +44,13 @@
      A                                      COLOR(WHT)
      A                                  6 40'Due'
      A                                      COLOR(WHT)
-     A                                  6 60'Total'
+     A N91                              6 60'Total'
      A                                      COLOR(WHT)
-     A                                  6 76'Owed'
+     A N91                              6 76'Owed'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F7=Unpaid or all   F12=C-
-     A                                      ancel'
+     A                                 22  3'F3=Exit   F7=Unpaid or all   F9=Ar-
+     A                                      chived   F12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -64,18 +68,27 @@
      A            PINVDATE      10A  O  5 18
      A                                  6  3'Due . . . . .'
      A            PDUE          10A  O  6 18
-     A                                  8  3'Goods . . . .'
+     A N91                              8  3'Goods . . . .'
      A            PGOODS        13Y 2O  8 18EDTCDE(1)
-     A                                  9  3'Freight . . .'
+     A  91                                  DSPATR(ND)
+     A N91                              9  3'Freight . . .'
      A            PFREIGHT      13Y 2O  9 18EDTCDE(1)
-     A                                 10  3'Tax . . . . .'
+     A  91                                  DSPATR(ND)
+     A N91                             10  3'Tax . . . . .'
      A            PTAX          13Y 2O 10 18EDTCDE(1)
-     A                                 11  3'Total . . . .'
+     A  91                                  DSPATR(ND)
+     A N91                             11  3'Total . . . .'
      A            PTOTAL        13Y 2O 11 18EDTCDE(1)
-     A                                 12  3'Paid  . . . .'
+     A  91                                  DSPATR(ND)
+     A N91                             12 40'Credited  . .'
+     A            PCRED         13Y 2O 12 55EDTCDE(1)
+     A  91                                  DSPATR(ND)
+     A N91                             12  3'Paid  . . . .'
      A            PPAID         13Y 2O 12 18EDTCDE(1)
-     A                                 13  3'Still owed  .'
+     A  91                                  DSPATR(ND)
+     A N91                             13  3'Still owed  .'
      A            POWED         13Y 2O 13 18EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A                                      COLOR(WHT)
      A  52                             15  3'Payment . . .'
      A  52        PAMOUNT       11Y 2B 15 18EDTCDE(3)
@@ -91,5 +104,57 @@
      A            PPOSTED       60A  O 19  3
      A            PKEYS         60A  O 22  3COLOR(BLU)
      A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  Credit or void one
+     A          R CRPNL
+     A                                      CF10(10)
+     A                                  1  3'KLINVR'
+     A            CTITLE2       30A  O  1 28COLOR(WHT)
+     A                                  3  3'Customer  . .'
+     A            CCUST         40A  O  3 18
+     A                                  4  3'Total . . . .'
+     A            CTOT          13Y 2O  4 18EDTCDE(1)
+     A                                  5  3'Paid  . . . .'
+     A            CPAID         13Y 2O  5 18EDTCDE(1)
+     A                                  6  3'Credited  . .'
+     A            CCRED         13Y 2O  6 18EDTCDE(1)
+     A                                  8  3'What  . . . .'
+     A            CKIND          1A  B  8 18
+     A                                      DSPATR(UL)
+     A  70                                  DSPATR(RI PC)
+     A                                  8 40'V=Void all of it   C=Credit part'
+     A                                  9  3'Date  . . . .'
+     A            CDATE         10A  B  9 18
+     A                                      DSPATR(UL)
+     A  71                                  DSPATR(RI PC)
+     A                                  9 40'YYYY-MM-DD'
+     A                                 10  3'Reason  . . .'
+     A            CREASON       40A  B 10 18
+     A                                      DSPATR(UL)
+     A  72                                  DSPATR(RI PC)
+     A                                 12  3'Goods . . . .'
+     A            CGOODS        11Y 2B 12 18EDTCDE(3)
+     A                                      DSPATR(UL)
+     A  73                                  DSPATR(RI PC)
+     A                                 12 40'For C only. Its tax is worked out'
+     A                                 13  3'Freight . . .'
+     A            CFREIGHT       9Y 2B 13 18EDTCDE(3)
+     A                                      DSPATR(UL)
+     A  74                                  DSPATR(RI PC)
+     A                                 13 40'For C only'
+     A                                 14  3'Back in stock'
+     A            CBACK          1A  B 14 18
+     A                                      DSPATR(UL)
+     A  75                                  DSPATR(RI PC)
+     A                                 14 40'For V only: Y=the goods came back'
+     A                                 16  3'It first comes off what is still o-
+     A                                      wed. What was already paid is refun-
+     A                                      ded.'
+     A                                      COLOR(BLU)
+     A                                 22  3'F3=Exit   F10=Post the credit note-
+     A                                         F12=Cancel'
+     A                                      COLOR(BLU)
+     A            CMSG          76A  O 23  3
      A  61                                  COLOR(RED)
      A N61                                  COLOR(WHT)

@@ -18,6 +18,7 @@
      A                                      SFLPAG(0014)
      A                                      OVERLAY
      A                                      CA07(07)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -29,7 +30,8 @@
      A            CTITLE        30A  O  1 28COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'5=Display   7=Enter the bill'
+     A                                  4  5'3=Archive   5=Display   7=Enter th-
+     A                                      e bill'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)
@@ -44,8 +46,8 @@
      A                                  6 72'Bill'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F7=To bill or all   F12=-
-     A                                      Cancel'
+     A                                 22  3'F3=Exit   F7=To bill or all   F9=A-
+     A                                      rchived   F12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -56,6 +58,7 @@
      A            LNAME         26A  O 12 25
      A            LQTY           9Y 3O 12 53EDTCDE(1)
      A            LCOST          9Y 4O 12 67EDTCDE(1)
+     A  92                                  DSPATR(ND)
      A          R LNCTL                     SFLCTL(LNSFL)
      A                                      SFLSIZ(0008)
      A                                      SFLPAG(0007)
@@ -71,9 +74,10 @@
      A            PVEND         40A  O  3 18
      A                                  4  3'Received  . .'
      A            PRECEIVED     60A  O  4 18
-     A                                  5  3'Goods . . . .'
+     A N92                              5  3'Goods . . . .'
      A            PVALUE        11Y 2O  5 18EDTCDE(1)
-     A                                  5 40'At the costs on the order'
+     A  92                                  DSPATR(ND)
+     A N92                              5 40'At the costs on the order'
      A  52                              6  3'Their bill no'
      A  52        PREF          20A  B  6 18DSPATR(UL)
      A  70                                  DSPATR(RI PC)
@@ -95,7 +99,7 @@
      A                                      COLOR(WHT)
      A                                 11 56'Quantity'
      A                                      COLOR(WHT)
-     A                                 11 74'Cost'
+     A N92                             11 74'Cost'
      A                                      COLOR(WHT)
      A          R LNFOOT
      A            PKEYS         76A  O 22  3COLOR(BLU)

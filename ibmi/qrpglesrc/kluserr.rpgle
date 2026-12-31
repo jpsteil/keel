@@ -5,7 +5,7 @@ ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
 
 dcl-f KLUSERD workstn extdesc('KLUSERD') extfile(*extdesc)
-      sfile(USSFL: rrn) indds(ind);
+      sfile(USSFL: rrn) sfile(ROSFL: xrrn) indds(ind);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
@@ -17,6 +17,9 @@ dcl-ds ind len(99) qualified;
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
   sflEnd    ind pos(33);
+  roleDsp   ind pos(34);
+  roleClr   ind pos(35);
+  roleEnd   ind pos(36);
   badOption ind pos(40);
   readOnly  ind pos(50);
   showId    ind pos(51);
@@ -24,7 +27,6 @@ dcl-ds ind len(99) qualified;
   badField  char(5) pos(70);
   badUser   ind pos(70);
   badName   ind pos(71);
-  badRole   ind pos(72);
   badIbmi   ind pos(73);
   badActive ind pos(74);
 end-ds;
@@ -35,6 +37,8 @@ dcl-ds user   likeds(user_t);
 dcl-ds result likeds(result_t);
 
 dcl-s rrn      int(10);
+dcl-s xrrn     int(10);
+dcl-s roleRows int(10);
 dcl-s rowCount int(10);
 dcl-s message  varchar(76);
 dcl-s failed   ind;
@@ -104,14 +108,7 @@ dcl-proc loadList;
     SNAME = user.name;
     SIBMI = user.ibmiuser;
     SACTIVE = user.active;
-    select;
-      when user.role = 'A';
-        SROLE = 'Admin';
-      when user.role = 'U';
-        SROLE = 'User';
-      other;
-        SROLE = 'View';
-    endsl;
+    SROLE = user.roles;
     write USSFL;
   enddo;
   user_listClose();
@@ -222,13 +219,18 @@ dcl-proc showUser;
     id   int(10) const;
   end-pi;
 
+  dcl-s ids   int(10) dim(50);
+  dcl-s count int(10);
+
   clear user;
-  user.role = 'U';
   user.active = 'Y';
   if mode = 'A';
-    result = user_may('A');
+    result = user_may('admin');
   else;
     result = user_get(id: user);
+    if result.ok;
+      result = user_roles(id: ids: count);
+    endif;
   endif;
   if not result.ok;
     message = result.message;
@@ -238,7 +240,6 @@ dcl-proc showUser;
 
   PUSER   = user.username;
   PNAME   = user.name;
-  PROLE   = user.role;
   PIBMI   = user.ibmiuser;
   PACTIVE = user.active;
   PCHG = %char(%date(user.changed): *iso) + ' '
@@ -263,7 +264,10 @@ dcl-proc showUser;
       PKEYS = 'Enter=Continue   F3=Exit   F12=Cancel';
   endsl;
 
+  loadRoles(ids: count: mode);
+
   dow *on;
+    write USFOOT;
     exfmt USPNL;
     if ind.exit;
       return;
@@ -280,11 +284,22 @@ dcl-proc showUser;
 
     user.username = PUSER;
     user.name     = PNAME;
-    user.role     = PROLE;
     user.ibmiuser = PIBMI;
     user.active   = PACTIVE;
 
-    result = user_save(user);
+    count = 0;
+    clear ids;
+    for xrrn = 1 to roleRows;
+      chain xrrn ROSFL;
+      if XSEL <> '' and count < MAX_ROLES;
+        count += 1;
+        ids(count) = XID;
+      endif;
+    endfor;
+    if RCSRRRN > 0;
+      RTOPREC = RCSRRRN;
+    endif;
+    result = user_save(user: ids: count);
     if result.ok;
       leave;
     endif;
@@ -294,7 +309,6 @@ dcl-proc showUser;
     ind.badField  = *all'0';
     ind.badUser   = (result.field = 'username');
     ind.badName   = (result.field = 'name');
-    ind.badRole   = (result.field = 'role');
     ind.badIbmi   = (result.field = 'ibmiuser');
     ind.badActive = (result.field = 'active');
   enddo;
@@ -304,4 +318,51 @@ dcl-proc showUser;
   else;
     message = user.username + ' was changed.';
   endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// The roles to choose from, with an X by the ones they have
+// ---------------------------------------------------------------
+dcl-proc loadRoles;
+  dcl-pi *n;
+    ids   int(10) dim(50);
+    count int(10) const;
+    mode  char(1) const;
+  end-pi;
+  dcl-ds role likeds(role_t);
+  dcl-s has ind;
+
+  ind.roleDsp = *off;
+  ind.roleEnd = *off;
+  ind.roleClr = *on;
+  write USPNL;
+  ind.roleClr = *off;
+  roleRows = 0;
+  RTOPREC = 1;
+
+  result = role_listOpen();
+  if not result.ok;
+    PMSG = result.message;
+    ind.isError = *on;
+    return;
+  endif;
+  dow roleRows < MAX_ROWS and role_listNext(role);
+    has = count > 0 and %lookup(role.id: ids: 1: count) > 0;
+    if not has and (role.active <> 'Y' or mode = 'V');
+      iter;
+    endif;
+    roleRows += 1;
+    xrrn = roleRows;
+    XID = role.id;
+    XNAME = role.name;
+    XABOUT = role.about;
+    XSEL = '';
+    if has;
+      XSEL = 'X';
+    endif;
+    write ROSFL;
+  enddo;
+  role_listClose();
+  ind.roleDsp = (roleRows > 0);
+  ind.roleEnd = *on;
 end-proc;

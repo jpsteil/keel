@@ -1,0 +1,5 @@
+/* Add new names at the end, never in the middle */
+STRPGMEXP  PGMLVL(*CURRENT) SIGNATURE('KLARCHS')
+  EXPORT     SYMBOL('ARCH_CHECK')
+  EXPORT     SYMBOL('ARCH_SET')
+ENDPGMEXP

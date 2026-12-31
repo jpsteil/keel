@@ -36,6 +36,7 @@ end-pr;
 // Open, call next until it returns *off, then close
 dcl-pr cust_listOpen likeds(result_t);
   search varchar(40) const;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr cust_listNext ind;

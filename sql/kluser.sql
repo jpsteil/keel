@@ -1,10 +1,11 @@
--- Keel: who may use it.  ROLE is A=admin, U=user, V=view only.
+-- Keel: who may use it.  ROLE is from before there were roles, and isn't
+-- used: see klrole.sql.
 -- IBMIUSER lets them use the 5250 screens; null if they never do.
 CREATE TABLE KLUSER (
   ID        INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY 1) PRIMARY KEY,
   USERNAME  VARCHAR(30) NOT NULL UNIQUE,
   NAME      VARCHAR(40) NOT NULL,
-  ROLE      CHAR(1)     NOT NULL CHECK (ROLE IN ('A', 'U', 'V')),
+  ROLE      CHAR(1)     NOT NULL DEFAULT 'V' CHECK (ROLE IN ('A', 'U', 'V')),
   IBMIUSER  VARCHAR(10),
   ACTIVE    CHAR(1)     NOT NULL DEFAULT 'Y' CHECK (ACTIVE IN ('Y', 'N')),
   CHANGEDBY VARCHAR(30) NOT NULL DEFAULT '',
@@ -13,6 +14,4 @@ CREATE TABLE KLUSER (
 
 CREATE UNIQUE WHERE NOT NULL INDEX KLUSERX1 ON KLUSER (IBMIUSER);
 
--- The first administrator has to be put in by hand
--- INSERT INTO KLUSER (USERNAME, NAME, ROLE, IBMIUSER, CHANGEDBY)
---   VALUES ('name', 'Full Name', 'A', 'IBMIUSER', 'setup');
+-- The first person to use command KEEL becomes the administrator

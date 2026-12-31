@@ -69,7 +69,7 @@ dcl-pr order_cancel likeds(result_t);
   id int(10) value;
 end-pr;
 
-// Take an order off hold.  Only administrators may
+// Take an order off hold
 dcl-pr order_release likeds(result_t);
   id int(10) value;
 end-pr;
@@ -78,6 +78,7 @@ end-pr;
 dcl-pr order_listOpen likeds(result_t);
   search varchar(40) const;
   status char(1) value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr order_listNext ind;
@@ -104,6 +105,7 @@ end-pr;
 // Newest first.  ToInvoice leaves out those already invoiced
 dcl-pr ship_listOpen likeds(result_t);
   toInvoice ind value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr ship_listNext ind;

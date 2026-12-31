@@ -12,6 +12,7 @@
      A            SDATE         10A  O  8 14
      A            SCUST         30A  O  8 26
      A            STOTAL        11Y 2O  8 57EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A            SSTAT          9A  O  8 72
      A          R ORCTL                     SFLCTL(ORSFL)
      A                                      SFLSIZ(0014)
@@ -19,6 +20,7 @@
      A                                      OVERLAY
      A                                      CA06(06)
      A                                      CA07(07)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -32,8 +34,9 @@
      A            CSEARCH       30A  B  3 25DSPATR(UL)
      A                                  4  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  5  5'2=Change  4=Cancel  5=Display  6=R-
-     A                                      elease from hold  7=Ship'
+     A                                  5  5'2=Change 3=Archive 4=Cancel 5=Disp-
+     A                                      lay 6=Release hold 7=Ship 8=Pick li-
+     A                                      st'
      A                                      COLOR(BLU)
      A                                  7  2'Opt'
      A                                      COLOR(WHT)
@@ -43,13 +46,13 @@
      A                                      COLOR(WHT)
      A                                  7 26'Customer'
      A                                      COLOR(WHT)
-     A                                  7 66'Total'
+     A N91                              7 66'Total'
      A                                      COLOR(WHT)
      A                                  7 72'Status'
      A                                      COLOR(WHT)
      A          R FOOT
-     A                                 22  3'F3=Exit   F6=Add   F7=Open orders -
-     A                                      or all   F12=Cancel'
+     A                                 22  3'F3=Exit   F6=Add   F7=Open or all -
+     A                                        F9=Archived   F12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -70,6 +73,7 @@
      A  42                                  DSPATR(RI)
      A  44                                  DSPATR(PC)
      A            LPRICE         9Y 2B 10 65EDTCDE(3)
+     A  91                                  DSPATR(ND)
      A N50                                  DSPATR(UL)
      A  50                                  DSPATR(PR)
      A          R LNCTL                     SFLCTL(LNSFL)
@@ -110,12 +114,13 @@
      A                                      COLOR(WHT)
      A                                  9 53'Quantity'
      A                                      COLOR(WHT)
-     A                                  9 70'Price'
+     A N91                              9 70'Price'
      A                                      COLOR(WHT)
      A          R LNFOOT
-     A                                 20 51'Total'
+     A N91                             20 51'Total'
      A                                      COLOR(WHT)
      A            PTOTAL        11Y 2O 20 61EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A            PKEYS         76A  O 22  3COLOR(BLU)
      A            PMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -150,11 +155,12 @@
      A            HCARRIER      20A  B  5 18DSPATR(UL)
      A                                  6  3'Tracking  . .'
      A            HTRACK        30A  B  6 18DSPATR(UL)
-     A                                  7  3'Freight . . .'
+     A N91                              7  3'Freight . . .'
      A            HFREIGHT       9Y 2B  7 18EDTCDE(3)
+     A  91                                  DSPATR(ND PR)
      A                                      DSPATR(UL)
      A  73                                  DSPATR(RI PC)
-     A                                  7 34'To charge the customer'
+     A N91                              7 34'To charge the customer'
      A                                 10  3'Item'
      A                                      COLOR(WHT)
      A                                 10 25'Name'

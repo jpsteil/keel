@@ -68,6 +68,7 @@ function queued(sql, params, wantsRows) {
 }
 
 module.exports = {
+  LIBRARY,
   // Rows, with names in lower case and every value a string or null
   query: (sql, params = []) => queued(sql, params, true),
   // How many rows were changed

@@ -87,8 +87,8 @@ async function api(req, res, url) {
   const site = req.headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'none') throw new Problem(403, 'Not from another web site.');
 
-  const user = route.needs ? await callerOf(req) : null;
-  mustBeAllowed(route.needs, user);
+  const user = route.cookie === 'start' ? null : await callerOf(req);
+  mustBeAllowed(route, user);
   const sent = req.method === 'GET' ? {} : await readBody(req);
   const out = await perform(route, user, wanted, Object.fromEntries(url.searchParams), sent);
 

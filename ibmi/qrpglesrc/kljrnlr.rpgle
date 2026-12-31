@@ -9,6 +9,7 @@ dcl-f KLJRNLD workstn extdesc('KLJRNLD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLACCT_H
 
 dcl-ds ind len(99) qualified;
@@ -16,6 +17,7 @@ dcl-ds ind len(99) qualified;
   prompt    ind pos(4);
   add       ind pos(6);
   postIt    ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -36,6 +38,10 @@ dcl-ds ind len(99) qualified;
   isError   ind pos(61);
   badDate   ind pos(70);
   badDescr  ind pos(71);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -53,12 +59,17 @@ dcl-s rowOf     int(10) dim(40);  // the row each of them is on
 dcl-s badRow    int(10);
 dcl-s badWhy    varchar(76);
 dcl-s message   varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed    ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -78,7 +89,11 @@ dow not ind.exit;
     TOPREC = CSRRRN;
   endif;
 
-  if ind.add;
+  if ind.archives;
+    archived = not archived;
+    TOPREC = 1;
+    loadList();
+  elseif ind.add;
     showEntry('A': 0);
     if not ind.exit;
       loadList();
@@ -101,7 +116,8 @@ dcl-proc loadList;
   ind.badOption = *off;
   rowCount = 0;
 
-  result = acct_entryOpen();
+  archivedNote();
+  result = acct_entryOpen(archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -149,7 +165,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn JESFL;
-    ind.badOption = not (SOPT = '' or SOPT = '5' or SOPT = '8');
+    ind.badOption = not (SOPT = '' or SOPT = '3' or SOPT = '5' or SOPT = '8');
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -166,7 +182,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 5 or 8.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -185,7 +201,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '8';
+    if SOPT = '3';
+      archiveOne('entries': SID);
+    elseif SOPT = '8';
       showEntry('R': SID);
     else;
       showEntry('V': SID);
@@ -214,7 +232,10 @@ dcl-proc showEntry;
   dcl-s newId int(10);
 
   if mode <> 'V';
-    result = user_may('C');
+    result = user_may('entries.reverse');
+    if mode = 'A';
+      result = user_may('entries.add');
+    endif;
     if not result.ok;
       message = result.message;
       failed = *on;
@@ -600,3 +621,5 @@ dcl-proc showNames;
   ind.toAcct = *off;
   ind.toDebit = *off;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

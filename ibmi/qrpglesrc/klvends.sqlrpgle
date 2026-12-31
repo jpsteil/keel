@@ -5,10 +5,12 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLVEND_H
 
 dcl-ds rec likeds(vendor_t);
 dcl-s  wanted varchar(40);
+dcl-s wantLive char(1);
 
 exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -20,7 +22,7 @@ dcl-proc vend_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('vendors.see');
   if not result.ok;
     return result;
   endif;
@@ -48,8 +50,13 @@ dcl-proc vend_save export;
     vend likeds(vendor_t);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s was char(1);
 
-  result = user_may('C');
+  if vend.id = 0;
+    result = user_may('vendors.add');
+  else;
+    result = user_may('vendors.change');
+  endif;
   if not result.ok;
     return result;
   endif;
@@ -69,6 +76,18 @@ dcl-proc vend_save export;
   result = check();
   if not result.ok;
     return result;
+  endif;
+
+  // Making one inactive is archiving it, which is a right of its own
+  if rec.id <> 0;
+    exec sql select active into :was from klvend where id = :rec.id
+               with nc;
+    if sqlcode = 0 and was <> rec.active;
+      result = arch_check('vendors': rec.id: (rec.active = 'N'));
+      if not result.ok;
+        return result;
+      endif;
+    endif;
   endif;
 
   if rec.id = 0;
@@ -124,12 +143,19 @@ end-proc;
 dcl-proc vend_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('vendors.see');
   if not result.ok;
     return result;
+  endif;
+  wantLive = 'Y';
+  if %parms >= 2;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
 
   wanted = %trim(search);
@@ -137,7 +163,8 @@ dcl-proc vend_listOpen export;
     select id, name, contact, phone, email, address, city, region,
            postcode, terms, active, changed, changedby
       from klvend
-     where :wanted = '' or locate(upper(:wanted), upper(name)) > 0
+     where active = :wantLive
+       and (:wanted = '' or locate(upper(:wanted), upper(name)) > 0)
      order by upper(name), id
      for read only;
 

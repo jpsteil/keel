@@ -43,6 +43,7 @@ end-pr;
 dcl-pr bill_listOpen likeds(result_t);
   search varchar(40) const;
   unpaid ind value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr bill_listNext ind;

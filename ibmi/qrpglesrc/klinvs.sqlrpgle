@@ -4,15 +4,18 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLINV_H
-
-dcl-c DAYS_TO_PAY 30;
 
 dcl-ds rec likeds(inv_t);
 dcl-ds old likeds(aged_t);
+dcl-ds crd likeds(credit_t);
 dcl-s wanted  varchar(40);
 dcl-s wantAll char(1);
+dcl-s seePrice ind;
+dcl-s wantLive char(1);
 
 exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -24,13 +27,26 @@ dcl-proc inv_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('invoices.see');
+  if result.ok;
+    result = readInv(id: inv);
   endif;
+  if result.ok and not user_can('money.price');
+    hideInv(inv);
+  endif;
+  return result;
+end-proc;
+
+// Without the right or the hiding, for use in here
+dcl-proc readInv;
+  dcl-pi *n likeds(result_t);
+    id  int(10) value;
+    inv likeds(inv_t);
+  end-pi;
 
   exec sql select v.id, v.custid, c.name, v.shipid, s.orderid, v.invdate,
                   v.duedate, v.goods, v.freight, v.tax, v.total, v.paid,
+                  v.credited,
                   coalesce(v.entryid, 0), v.postedby, v.posted
              into :rec
              from klinv v
@@ -48,6 +64,19 @@ dcl-proc inv_get export;
   return fine();
 end-proc;
 
+dcl-proc hideInv;
+  dcl-pi *n;
+    inv likeds(inv_t);
+  end-pi;
+
+  inv.goods = 0;
+  inv.freight = 0;
+  inv.tax = 0;
+  inv.total = 0;
+  inv.paid = 0;
+  inv.credited = 0;
+end-proc;
+
 // ---------------------------------------------------------------
 dcl-proc inv_post export;
   dcl-pi *n likeds(result_t);
@@ -55,20 +84,26 @@ dcl-proc inv_post export;
     invdate date(*iso) value;
     newId   int(10);
   end-pi;
-  dcl-ds result likeds(result_t);
+  dcl-ds result  likeds(result_t);
+  dcl-ds company likeds(settings_t);
 
   newId = 0;
-  result = user_may('C');
+  result = user_may('invoices.add');
   if not result.ok;
     return result;
   elseif invdate < d'2000-01-01' or invdate > %date() + %years(1);
     return problem('invdate': 'Check the date.');
   endif;
 
+  result = set_get(company);
+  if not result.ok;
+    return result;
+  endif;
+
   clear rec;
   rec.shipid   = shipid;
   rec.invdate  = invdate;
-  rec.duedate  = invdate + %days(DAYS_TO_PAY);
+  rec.duedate  = invdate + %days(company.invdays);
   rec.postedby = user_current();
   result = writeInvoice();
   if result.ok;
@@ -140,10 +175,10 @@ dcl-proc writeInvoice;
   entry.entrydate = rec.invdate;
   entry.descr = 'Invoice ' + %char(rec.id);
   entry.source = 'INVOICE';
-  addLine(lines: count: ACCT_RECEIVABLE: rec.total);
-  addLine(lines: count: ACCT_SALES: -rec.goods);
-  addLine(lines: count: ACCT_FREIGHT: -rec.freight);
-  addLine(lines: count: ACCT_TAX: -rec.tax);
+  addLine(lines: count: set_acct('RECEIVABLE'): rec.total);
+  addLine(lines: count: set_acct('SALES'): -rec.goods);
+  addLine(lines: count: set_acct('FREIGHT'): -rec.freight);
+  addLine(lines: count: set_acct('TAX'): -rec.tax);
   result = acct_add(entry: lines: count);
   if not result.ok;
     return result;
@@ -183,7 +218,7 @@ dcl-proc inv_pay export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('C');
+  result = user_may('invoices.pay');
   if not result.ok;
     return result;
   elseif amount <= 0;
@@ -220,18 +255,19 @@ dcl-proc writePayment;
 
   // Only up to what is owed, even if two people take payments at once
   exec sql update klinv set paid = paid + :amount
-            where id = :id and paid + :amount <= total;
+            where id = :id and
+              paid + credited + :amount <= total;
   if sqlcode < 0;
     return sqlProblem('pay the invoice');
   elseif sqlcode = 100;
-    result = inv_get(id: inv);
+    result = readInv(id: inv);
     if result.ok;
-      result = problem('amount': 'Only ' + %char(inv.total - inv.paid)
+      result = problem('amount': 'Only ' + %char(inv.total - inv.paid - inv.credited)
                                + ' is still owed.');
     endif;
     return result;
   endif;
-  result = inv_get(id: inv);
+  result = readInv(id: inv);
   if not result.ok;
     return result;
   elseif paydate < inv.invdate;
@@ -247,9 +283,9 @@ dcl-proc writePayment;
     entry.descr += ', ' + note;
   endif;
   entry.source = 'INVOICE';
-  lines(1).acctno = ACCT_CASH;
+  lines(1).acctno = set_acct('CASH');
   lines(1).amount = amount;
-  lines(2).acctno = ACCT_RECEIVABLE;
+  lines(2).acctno = set_acct('RECEIVABLE');
   lines(2).amount = -amount;
   result = acct_add(entry: lines: 2);
   if not result.ok;
@@ -270,16 +306,293 @@ dcl-proc writePayment;
 end-proc;
 
 // ---------------------------------------------------------------
+// Take back an invoice, or part of it.  First off what is still owed, and
+// the rest is paid back
+// ---------------------------------------------------------------
+dcl-proc inv_credit export;
+  dcl-pi *n likeds(result_t);
+    credit likeds(credit_t);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('invoices.credit');
+  if not result.ok;
+    return result;
+  endif;
+
+  crd = credit;
+  crd.id = 0;
+  crd.kind = %upper(crd.kind);
+  crd.restock = %upper(crd.restock);
+  crd.reason = %trim(crd.reason);
+  crd.postedby = user_current();
+  if crd.kind <> 'V' and crd.kind <> 'C';
+    return problem('kind': 'The kind must be V or C.');
+  elseif crd.reason = '';
+    return problem('reason': 'Type the reason.');
+  elseif crd.creddate < d'2000-01-01'
+      or crd.creddate > %date() + %years(1);
+    return problem('creddate': 'Check the date.');
+  elseif crd.restock <> 'Y' and crd.restock <> 'N';
+    return problem('restock': 'Goods back in stock must be Y or N.');
+  elseif crd.restock = 'Y' and crd.kind = 'C';
+    return problem('restock': 'Only a whole invoice can put its goods back. '
+                            + 'Count them in instead.');
+  elseif crd.kind = 'V' and (crd.goods <> 0 or crd.freight <> 0);
+    return problem('goods': 'V voids all of it, so leave the amounts at 0. '
+                          + 'Use C for a part.');
+  elseif crd.kind = 'C' and crd.goods < 0;
+    return problem('goods': 'The amount can''t be below 0.');
+  elseif crd.kind = 'C' and crd.freight < 0;
+    return problem('freight': 'The freight can''t be below 0.');
+  elseif crd.kind = 'C' and crd.goods = 0 and crd.freight = 0;
+    return problem('goods': 'Type how much to credit.');
+  endif;
+
+  result = writeCredit();
+  if result.ok;
+    exec sql commit;
+    if sqlcode < 0;
+      result = sqlProblem('finish the credit note');
+    endif;
+  endif;
+  if not result.ok;
+    exec sql rollback;
+    return result;
+  endif;
+  credit = crd;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc writeCredit;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-ds inv    likeds(inv_t);
+  dcl-ds entry  likeds(entry_t);
+  dcl-ds lines  likeds(line_t) dim(40);
+  dcl-s count    int(10) inz(0);
+  dcl-s goods    packed(13: 2);     // credited before this
+  dcl-s freight  packed(13: 2);
+  dcl-s tax      packed(13: 2);
+  dcl-s owed     packed(13: 2);
+
+  // Lock it, so nobody pays or credits it meanwhile
+  exec sql update klinv set credited = credited where id = :crd.invid;
+  if sqlcode < 0;
+    return sqlProblem('lock the invoice');
+  endif;
+  result = readInv(crd.invid: inv);
+  if not result.ok;
+    return result;
+  elseif crd.creddate < inv.invdate;
+    return problem('creddate': 'The date can''t be before the invoice''s.');
+  endif;
+  exec sql select coalesce(sum(goods), 0), coalesce(sum(freight), 0),
+                  coalesce(sum(tax), 0)
+             into :goods, :freight, :tax
+             from klcred where invid = :crd.invid;
+  if sqlcode < 0;
+    return sqlProblem('read the credit notes');
+  endif;
+
+  if crd.kind = 'V';
+    if inv.credited > 0;
+      return problem('': 'Part of this invoice is credited already. '
+                       + 'Credit the rest instead.');
+    elseif inv.total = 0;
+      return problem('': 'There is nothing on this invoice to void.');
+    endif;
+    crd.goods   = inv.goods;
+    crd.freight = inv.freight;
+    crd.tax     = inv.tax;
+  else;
+    if crd.goods > inv.goods - goods;
+      return problem('goods': 'Only ' + %char(inv.goods - goods)
+                            + ' of goods is left to credit.');
+    elseif crd.freight > inv.freight - freight;
+      return problem('freight': 'Only ' + %char(inv.freight - freight)
+                              + ' of freight is left to credit.');
+    endif;
+    // The last of the goods takes the last of the tax, to the penny
+    if crd.goods = inv.goods - goods;
+      crd.tax = inv.tax - tax;
+    else;
+      eval(h) crd.tax = inv.tax * crd.goods / inv.goods;
+      if crd.tax > inv.tax - tax;
+        crd.tax = inv.tax - tax;
+      endif;
+    endif;
+  endif;
+  crd.total = crd.goods + crd.freight + crd.tax;
+  owed = inv.total - inv.paid - inv.credited;
+  crd.refund = 0;
+  if crd.total > owed;
+    crd.refund = crd.total - owed;
+  endif;
+
+  exec sql update klinv set credited = credited + :crd.total,
+                            paid = paid - :crd.refund
+            where id = :crd.invid;
+  if sqlcode < 0;
+    return sqlProblem('credit the invoice');
+  endif;
+  exec sql select id, posted into :crd.id, :crd.posted from final table (
+    insert into klcred
+           (invid, kind, creddate, reason, goods, freight, tax, total,
+            refund, restock, postedby)
+    values (:crd.invid, :crd.kind, :crd.creddate, :crd.reason, :crd.goods,
+            :crd.freight, :crd.tax, :crd.total, :crd.refund, :crd.restock,
+            :crd.postedby));
+  if sqlcode < 0;
+    return sqlProblem('save the credit note');
+  endif;
+
+  clear entry;
+  clear lines;
+  entry.entrydate = crd.creddate;
+  entry.descr = 'Credit note ' + %char(crd.id) + ', invoice '
+              + %char(crd.invid);
+  entry.source = 'INVOICE';
+  addLine(lines: count: set_acct('RETURNS'): crd.goods);
+  addLine(lines: count: set_acct('FREIGHT'): crd.freight);
+  addLine(lines: count: set_acct('TAX'): crd.tax);
+  addLine(lines: count: set_acct('RECEIVABLE'): crd.refund - crd.total);
+  addLine(lines: count: set_acct('CASH'): -crd.refund);
+  result = acct_add(entry: lines: count);
+  if not result.ok;
+    if result.field = 'entrydate';
+      result.field = 'creddate';
+    endif;
+    return result;
+  endif;
+  crd.entryid = entry.id;
+  exec sql update klcred set entryid = :crd.entryid where id = :crd.id;
+  if sqlcode < 0;
+    return sqlProblem('finish the credit note');
+  endif;
+  if crd.restock = 'Y';
+    return putBack(inv.shipid);
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// The goods go back in at what they cost when they left
+// ---------------------------------------------------------------
+dcl-proc putBack;
+  dcl-pi *n likeds(result_t);
+    shipid int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-ds back qualified dim(40);
+    itemid int(10);
+    qty    packed(13: 3);
+    value  packed(13: 2);
+  end-ds;
+  dcl-ds one likeds(back);
+  dcl-s count int(10) inz(0);
+  dcl-s i     int(10);
+
+  exec sql declare backlist cursor for
+    select l.itemid, s.qty, s.cost
+      from klshipln s
+      join klordln l on l.orderid = s.orderid and l.lineno = s.lineno
+     where s.shipid = :shipid
+     order by s.lineno
+     for read only;
+  exec sql open backlist;
+  if sqlcode < 0;
+    return sqlProblem('read what was shipped');
+  endif;
+  dow count < 40;
+    exec sql fetch backlist into :one;
+    if sqlcode <> 0;
+      leave;
+    endif;
+    count += 1;
+    back(count) = one;
+  enddo;
+  exec sql close backlist;
+
+  for i = 1 to count;
+    result = item_move(back(i).itemid: 'S': back(i).qty: back(i).value:
+                       crd.creddate: 'Credit note ' + %char(crd.id):
+                       set_acct('COGS'));
+    if not result.ok;
+      return result;
+    endif;
+  endfor;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc inv_credits export;
+  dcl-pi *n likeds(result_t);
+    invid   int(10) value;
+    credits likeds(credit_t) dim(20);
+    count   int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s see ind;
+
+  count = 0;
+  result = user_may('invoices.see');
+  if not result.ok;
+    return result;
+  endif;
+  see = user_can('money.price');
+
+  exec sql declare credlist cursor with hold for
+    select id, invid, kind, creddate, reason, goods, freight, tax, total,
+           refund, restock, coalesce(entryid, 0), postedby, posted
+      from klcred where invid = :invid
+     order by id
+     for read only
+     with nc;
+  exec sql close credlist;
+  exec sql open credlist;
+  if sqlcode < 0;
+    return sqlProblem('read the credit notes');
+  endif;
+  dow count < 20;
+    exec sql fetch credlist into :crd;
+    if sqlcode <> 0;
+      leave;
+    endif;
+    if not see;
+      crd.goods = 0;
+      crd.freight = 0;
+      crd.tax = 0;
+      crd.total = 0;
+      crd.refund = 0;
+    endif;
+    count += 1;
+    credits(count) = crd;
+  enddo;
+  exec sql close credlist;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
 dcl-proc inv_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
     unpaid ind value;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('invoices.see');
   if not result.ok;
     return result;
+  endif;
+  seePrice = user_can('money.price');
+  wantLive = 'Y';
+  if %parms >= 3;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
   wanted = %upper(%trim(search));
   wantAll = 'Y';
@@ -290,12 +603,14 @@ dcl-proc inv_listOpen export;
   exec sql declare invlist cursor with hold for
     select v.id, v.custid, c.name, v.shipid, s.orderid, v.invdate,
            v.duedate, v.goods, v.freight, v.tax, v.total, v.paid,
+                  v.credited,
            coalesce(v.entryid, 0), v.postedby, v.posted
       from klinv v
       join klcust c on c.id = v.custid
       join klship s on s.id = v.shipid
-     where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
-       and (:wantAll = 'Y' or v.paid < v.total)
+     where v.active = :wantLive
+       and (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
+       and (:wantAll = 'Y' or v.paid + v.credited < v.total)
      order by v.id desc
      for read only
      with nc;
@@ -318,6 +633,9 @@ dcl-proc inv_listNext export;
     return *off;
   endif;
   inv = rec;
+  if not seePrice;
+    hideInv(inv);
+  endif;
   return *on;
 end-proc;
 
@@ -330,17 +648,20 @@ dcl-proc inv_agedOpen export;
   dcl-pi *n likeds(result_t) end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('invoices.see');
+  if result.ok;
+    result = user_may('money.credit');
+  endif;
   if not result.ok;
     return result;
   endif;
 
   exec sql declare agedlist cursor with hold for
     with owed as (
-      select custid, total - paid as amount,
+      select custid, total - paid - credited as amount,
              days(current date) - days(duedate) as late
         from klinv
-       where paid < total)
+       where paid + credited < total)
     select c.id, c.name,
            dec(sum(case when o.late <= 0 then o.amount else 0 end), 15, 2),
            dec(sum(case when o.late between 1 and 30

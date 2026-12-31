@@ -7,3 +7,6 @@ dcl-ds result_t qualified template;
   field   varchar(10);
   message varchar(76);
 end-ds;
+
+// In every list, archived=*on lists only what is archived.  Without it,
+// only what isn't.  Amounts that someone may not see come back as 0

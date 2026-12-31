@@ -105,7 +105,7 @@ dcl-proc loadList;
   elseif kind = 'V';
     result = vend_listOpen(loaded);
   else;
-    result = item_listOpen(loaded: 'A');
+    result = item_listOpen(loaded: ' ');
   endif;
   if not result.ok;
     KMSG = result.message;

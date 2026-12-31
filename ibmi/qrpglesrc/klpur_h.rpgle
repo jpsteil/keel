@@ -69,6 +69,7 @@ end-pr;
 dcl-pr po_listOpen likeds(result_t);
   search varchar(40) const;
   status char(1) value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr po_listNext ind;
@@ -95,6 +96,7 @@ end-pr;
 // Newest first.  ToBill leaves out those already billed
 dcl-pr rcpt_listOpen likeds(result_t);
   toBill ind value;
+  archived ind value options(*nopass);
 end-pr;
 
 dcl-pr rcpt_listNext ind;

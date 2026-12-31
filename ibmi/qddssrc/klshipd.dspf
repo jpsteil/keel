@@ -18,6 +18,7 @@
      A                                      SFLPAG(0014)
      A                                      OVERLAY
      A                                      CA07(07)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -29,7 +30,7 @@
      A            CTITLE        30A  O  1 28COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'5=Display   7=Invoice'
+     A                                  4  5'3=Archive   5=Display   7=Invoice'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)
@@ -45,7 +46,7 @@
      A                                      COLOR(WHT)
      A          R FOOT
      A                                 22  3'F3=Exit   F7=To invoice or all   F-
-     A                                      12=Cancel'
+     A                                      9=Archived   F12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -56,6 +57,7 @@
      A            LNAME         26A  O 11 25
      A            LQTY           9Y 3O 11 53EDTCDE(1)
      A            LPRICE         9Y 2O 11 67EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A          R LNCTL                     SFLCTL(LNSFL)
      A                                      SFLSIZ(0009)
      A                                      SFLPAG(0008)
@@ -75,8 +77,9 @@
      A            PCARRIER      20A  O  5 18
      A                                  6  3'Tracking  . .'
      A            PTRACK        30A  O  6 18
-     A                                  7  3'Freight . . .'
+     A N91                              7  3'Freight . . .'
      A            PFREIGHT       9Y 2O  7 18EDTCDE(1)
+     A  91                                  DSPATR(ND)
      A  52                              8  3'Invoice date.'
      A  52        PDATE         10A  B  8 18DSPATR(UL)
      A  70                                  DSPATR(RI PC)
@@ -87,7 +90,7 @@
      A                                      COLOR(WHT)
      A                                 10 56'Quantity'
      A                                      COLOR(WHT)
-     A                                 10 74'Price'
+     A N91                             10 74'Price'
      A                                      COLOR(WHT)
      A          R LNFOOT
      A            PKEYS         76A  O 22  3COLOR(BLU)

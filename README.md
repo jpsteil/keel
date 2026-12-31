@@ -9,11 +9,25 @@ The rules for each part are in an RPG service program on IBM i, with no screens 
 
 It all runs on IBM i, the web server too. The web page does everything through the REST API. The API reads tables directly, but every change goes through the service programs, as the Keel user who asked for it. The MCP server runs the API's own routes, so the same rules apply there.
 
-## Users
+## Users and roles
 
-Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. Service program KLUSERS decides what each role may do, and the other service programs ask it before they read or change anything.
+Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. The first person to run the `KEEL` command becomes the administrator. That works only there, and only once.
+
+What someone may do comes from their roles. A person can have several, and what they allow adds up. A role is a list of rights (table KLRIGHT), such as seeing, adding, changing and archiving for each kind of record, with more for things like shipping, taking payments and releasing credit holds. There are nine roles to start with, and an administrator can change them or make others: Administrator, User, View only, Sales, Purchasing, Purchasing manager, Warehouse, Production and Accounting. The administrator role always has every right.
+
+Four rights are for amounts: prices and sales, costs and purchases, credit limits and who owes what, and the books. Someone without one still sees the records, but not those amounts, and can't set them either.
+
+Service program KLUSERS decides what each user may do, through the view KLMAY, and the other service programs ask it before they read or change anything. The REST API names the rights each route takes, and takes hidden amounts out of every answer. The MCP server runs the same routes. A change of roles works at once, for tokens too.
 
 On the web, people sign in with their Keel user name and a web password of their own. An administrator makes a code for them (option 7 on the users screen, or a button on the web), and with it they set the password themselves. The code works once, within a day. Only scrambled forms (scrypt for passwords, SHA-256 for codes, sessions and tokens) are kept, in KLWEBPW and KLSESS. Five wrong tries lock the user for 15 minutes.
+
+## Archiving
+
+Nothing is deleted. Archiving a record (option 3 on the lists, or a button on the web) takes it out of the lists, but it still counts in stock and the books. It can be brought back: F9 on the 5250 lists, or "Archived" on the web, shows what was archived. Unfinished business can't be archived, such as an open order or an unpaid invoice. Service program KLARCHS holds these rules. Lines taken off an order or a parts list are kept too.
+
+## Company settings
+
+Service program KLSETS (screen KLSETR, and a page on the web) keeps the company's name and address, how many days invoices are due in, what new customers and vendors start with, and the accounts Keel posts to by itself. The library is shown but set in `keel.env`. AI tools can look at these but not change them.
 
 ## Accounting
 
@@ -22,8 +36,8 @@ Service program KLACCTS holds the rules for accounts, journal entries and balanc
 ## Items, orders, invoices and work orders
 
 - KLITEMS: items and stock (KLITEMR). There is one stock location, and stock is valued at average cost. Every movement of value posts a journal entry.
-- KLORDRS: sales orders (KLORDRR) and shipments (KLSHIPR). An order that takes the customer over their credit limit is saved on hold, and only an administrator can release it. An order can ship in parts, and can't be changed once some of it has shipped.
-- KLINVS: invoices and payments (KLINVR), and who owes what by age (KLAGER). There is one invoice for each shipment, due in 30 days. Tax is on the goods, not the freight. There are no credit notes yet.
+- KLORDRS: sales orders (KLORDRR) and shipments (KLSHIPR). An order that takes the customer over their credit limit is saved on hold, and it takes the right to release it. An order can ship in parts, and can't be changed once some of it has shipped. Option 8 prints a picking list (KLPKLR), without prices. The web has one too.
+- KLINVS: invoices and payments (KLINVR), and who owes what by age (KLAGER). There is one invoice for each shipment. Tax is on the goods, not the freight. A credit note takes back part of an invoice, or voids all of it and can put the goods back in stock. It comes off what is still owed first, and the rest is refunded. Goods credited go to 4100. The shipment of a voided invoice can't be invoiced again.
 - KLVENDS: vendors (KLVENDR), with the days we have to pay each one.
 - KLPURS: purchase orders (KLPURR) and receipts (KLRCPTR). An order can be received in parts, and can't be changed once some of it has come. Goods go into stock at the order's costs, against account 2200, "Goods received, not billed".
 - KLBILLS: bills and paying them (KLBILLR), and what we owe by age (KLOWER). There is one bill for each receipt, entered from KLRCPTR. It clears account 2200. Where the bill's goods differ from the order's costs, the difference goes to 5100, and freight goes to 6400, so neither changes what the stock is worth.
@@ -42,7 +56,7 @@ It listens on 127.0.0.1 port 8410 inside IBM i only, because it has no encryptio
 
     ssh -N -L 8410:127.0.0.1:8410 -p 2222 YOUR_USER@pub400.com
 
-Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts.
+Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts: have a job schedule entry run `sh keel.sh start` if your system lets you add one. It does nothing if Keel is running already.
 
 Settings are environment variables, or lines in a file `keel.env` in the same folder: KEEL_LIB (Keel's library, KEEL if left out), KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
 
@@ -56,7 +70,7 @@ The same server answers at http://127.0.0.1:8410/mcp, through the same tunnel. M
 
     claude mcp add --transport http --scope user keel http://127.0.0.1:8410/mcp --header "Authorization: Bearer YOUR_TOKEN"
 
-The tool works as you, with your role: a view-only user's token can only look. `overview`, `find` and `get` look things up, and each change has a tool of its own. Users, web password codes and tokens can't be reached this way. It speaks protocol 2026-07-28 and the ones back to 2025-03-26, and is in `web/mcp.js`.
+The tool works as you, with your roles: it is offered only what you may do, and amounts you may not see are left out. `overview`, `find`, `get` and `settings` look things up, and each change has a tool of its own. Users, roles, web password codes and tokens can't be reached this way. It speaks protocol 2026-07-28 and the ones back to 2025-03-26, and is in `web/mcp.js`.
 
 ## 5250
 
@@ -73,7 +87,7 @@ On a 5250 screen: `KEEL`, or `YOURLIB/KEEL` if its library isn't in your library
 
 Keel goes in a library called KEEL. To use another, put `KEEL_LIB=MYLIB` in a file `keel.env` next to `build.sh`, and in the web server's folder too. No source names the library.
 
-Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`).
+Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. Then run `KEEL` yourself, before anyone else does, to become the administrator.
 
 ## Test
 
@@ -81,4 +95,4 @@ On IBM i, in the web folder:
 
     KEEL_LIB=MYLIB node test/live.js
 
-This tries the whole API and MCP server against the real tables and programs, on port 8411. It removes the users it makes, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.
+This tries the whole API and MCP server against the real tables and programs, on port 8411. It removes the users and roles it makes, and puts the settings back, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.

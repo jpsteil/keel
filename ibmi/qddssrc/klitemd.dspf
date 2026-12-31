@@ -21,6 +21,7 @@
      A                                      OVERLAY
      A                                      CA06(06)
      A                                      CA07(07)
+     A                                      CA09(09)
      A                                      SFLCSRRRN(&CSRRRN)
      A  31                                  SFLDSP
      A N32                                  SFLDSPCTL
@@ -34,8 +35,9 @@
      A            CSEARCH       30A  B  3 25DSPATR(UL)
      A                                  4  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  5  5'2=Change  5=Display  6=Receive  7=-
-     A                                      Count  8=Movements  9=Parts list'
+     A                                  5  5'2=Change  3=Archive  5=Display  6=-
+     A                                      Receive  7=Count  8=Movements  9=Pa-
+     A                                      rts'
      A                                      COLOR(BLU)
      A                                  7  2'Opt'
      A                                      COLOR(WHT)
@@ -51,7 +53,7 @@
      A                                      COLOR(WHT)
      A          R FOOT
      A                                 22  3'F3=Exit   F6=Add   F7=Low stock or-
-     A                                       all   F12=Cancel'
+     A                                       all   F9=Archived   F12=Cancel'
      A                                      COLOR(BLU)
      A            FMSG          76A  O 23  3
      A  61                                  COLOR(RED)
@@ -82,10 +84,12 @@
      A  50                                  DSPATR(PR)
      A  73                                  DSPATR(RI PC)
      A                                  7 34'B=Bought   M=Made here'
-     A                                  8  3'Price . . . .'
+     A N91                              8  3'Price . . . .'
      A            PPRICE         9Y 2B  8 18EDTCDE(3)
+     A  91                                  DSPATR(ND)
      A N50                                  DSPATR(UL)
-     A  50                                  DSPATR(PR)
+     A  50
+     AO 91                                  DSPATR(PR)
      A  74                                  DSPATR(RI PC)
      A                                  9  3'Reorder at  .'
      A            PREORD         9Y 3B  9 18EDTCDE(3)
@@ -101,10 +105,12 @@
      A                                 10 34'Y or N'
      A  51                             12  3'In stock  . .'
      A  51        PONHAND       13Y 3O 12 18EDTCDE(1)
-     A  51                             13  3'Value . . . .'
+     A  51N92                          13  3'Value . . . .'
      A  51        PVALUE        13Y 2O 13 18EDTCDE(1)
-     A  51                             14  3'Average cost.'
+     A  92                                  DSPATR(ND)
+     A  51N92                          14  3'Average cost.'
      A  51        PCOST         13Y 4O 14 18EDTCDE(1)
+     A  92                                  DSPATR(ND)
      A  51                             16  3'Last changed.'
      A  51        PCHG          52A  O 16 18
      A            PKEYS         60A  O 22  3COLOR(BLU)
@@ -122,10 +128,12 @@
      A            TLABEL        13A  O  6  3
      A            TQTY           9Y 3B  6 18EDTCDE(3)DSPATR(UL)
      A  70                                  DSPATR(RI PC)
-     A                                  7  3'Unit cost . .'
+     A N92                              7  3'Unit cost . .'
      A            TCOST          9Y 4B  7 18EDTCDE(3)DSPATR(UL)
+     A  92                                  DSPATR(ND PR)
      A  71                                  DSPATR(RI PC)
      A            THINT         40A  O  7 34
+     A  92                                  DSPATR(ND)
      A                                  8  3'Date  . . . .'
      A            TDATE         10A  B  8 18DSPATR(UL)
      A  72                                  DSPATR(RI PC)
@@ -142,6 +150,7 @@
      A            MKIND          9A  O  6 14
      A            MQTY           9Y 3O  6 24EDTCDE(J)
      A            MVALUE        11Y 2O  6 38EDTCDE(J)
+     A  92                                  DSPATR(ND)
      A            MREF          20A  O  6 54
      A            MENTRY         6Y 0O  6 75EDTCDE(Z)
      A          R MVCTL                     SFLCTL(MVSFL)
@@ -162,7 +171,7 @@
      A                                      COLOR(WHT)
      A                                  5 29'Quantity'
      A                                      COLOR(WHT)
-     A                                  5 47'Value'
+     A N92                              5 47'Value'
      A                                      COLOR(WHT)
      A                                  5 54'Reference'
      A                                      COLOR(WHT)

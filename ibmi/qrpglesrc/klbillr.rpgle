@@ -10,12 +10,14 @@ dcl-f KLBILLD workstn extdesc('KLBILLD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLBILL_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   toggle    ind pos(7);
   doIt      ind pos(10);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -26,6 +28,10 @@ dcl-ds ind len(99) qualified;
   isError   ind pos(61);
   badAmount ind pos(70);
   badDate   ind pos(71);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -38,12 +44,17 @@ dcl-s rowCount int(10);
 dcl-s loaded   varchar(40);
 dcl-s unpaid   ind inz(*on);
 dcl-s message  varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed   ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -61,7 +72,11 @@ dow not ind.exit;
     TOPREC = CSRRRN;
   endif;
 
-  if ind.toggle;
+  if ind.archives;
+    archived = not archived;
+    TOPREC = 1;
+    loadList();
+  elseif ind.toggle;
     unpaid = not unpaid;
     TOPREC = 1;
     loadList();
@@ -87,11 +102,12 @@ dcl-proc loadList;
   rowCount = 0;
   loaded = %trim(CSEARCH);
   CTITLE = 'Keel - Bills';
-  if unpaid;
+  if unpaid and not archived;
     CTITLE = 'Keel - Unpaid bills';
   endif;
 
-  result = bill_listOpen(loaded: unpaid);
+  archivedNote();
+  result = bill_listOpen(loaded: unpaid and not archived: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -139,7 +155,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn IVSFL;
-    ind.badOption = (%check(' 58': SOPT) > 0);
+    ind.badOption = (%check(' 358': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -157,7 +173,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 5 or 8.';
+    message = 'Use one of the options listed.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -176,7 +192,11 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    showBill(SID: (SOPT = '8'));
+    if SOPT = '3';
+      archiveOne('bills': SID);
+    else;
+      showBill(SID: (SOPT = '8'));
+    endif;
     if ind.exit;
       return;
     endif;
@@ -199,7 +219,7 @@ dcl-proc showBill;
 
   result = bill_get(id: bill);
   if result.ok and paying;
-    result = user_may('C');
+    result = user_may('bills.pay');
     if result.ok and bill.paid >= bill.total;
       result.ok = *off;
       result.message = 'Bill ' + %char(id) + ' is paid in full.';
@@ -278,3 +298,5 @@ dcl-proc showBill;
     ind.badDate   = (result.field = 'paydate');
   enddo;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

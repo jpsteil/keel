@@ -9,10 +9,11 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 // the same activation group
 dcl-s meId     int(10) inz(0);
 dcl-s meName   varchar(30);
-dcl-s meRole   char(1);
 dcl-s meActive char(1);
 
 dcl-ds rec likeds(user_t);
+dcl-ds rol likeds(role_t);
+dcl-ds rgt likeds(right_t);
 
 exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -48,7 +49,7 @@ dcl-proc user_actAs export;
   dcl-ds result likeds(result_t);
 
   meId = id;
-  result = user_may('V');
+  result = user_may('');
   if not result.ok;
     meId = 0;
   endif;
@@ -56,37 +57,94 @@ dcl-proc user_actAs export;
 end-proc;
 
 // ---------------------------------------------------------------
-// Looked up every time, so that taking a role away works at once
+// KLFIRST can hold only one row, so only one person can be first
+// ---------------------------------------------------------------
+dcl-proc user_first export;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-s ibmi   varchar(18);
+  dcl-s name   varchar(30);
+  dcl-s users  int(10);
+  dcl-s failed int(10);
+
+  exec sql select count(*) into :users from kluser;
+  if sqlcode < 0;
+    return sqlProblem('look for users');
+  elseif users > 0;
+    return fine();
+  endif;
+
+  exec sql values user into :ibmi;
+  if sqlcode < 0;
+    return sqlProblem('see who you are');
+  endif;
+  name = %lower(ibmi);
+  exec sql insert into klfirst (id, username) values (1, :name);
+  if sqlcode < 0;
+    return problem('': 'Someone else is setting up Keel. Try again soon.');
+  endif;
+
+  exec sql insert into kluser (username, name, ibmiuser, changedby)
+           values (:name, :ibmi, :ibmi, :name);
+  if sqlcode = 0;
+    exec sql insert into kluserrl (userid, roleid)
+             select u.id, r.id from kluser u, klrole r
+              where u.username = :name and r.isadmin = 'Y';
+  endif;
+  if sqlcode <> 0;
+    failed = sqlcode;
+    exec sql delete from kluser where username = :name;
+    exec sql delete from klfirst;
+    return problem('': 'Could not add you as the administrator. SQL code '
+                     + %char(failed) + '.');
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// Looked up every time, so that taking a right away works at once
 // ---------------------------------------------------------------
 dcl-proc user_may export;
   dcl-pi *n likeds(result_t);
-    action char(1) value;
+    right varchar(20) const;
   end-pi;
+  dcl-s code varchar(20);
+  dcl-s has  int(10);
+  dcl-s name varchar(40);
 
   if meId = 0;
     return problem('': 'Sign on to Keel first.');
   endif;
 
-  exec sql select username, role, active into :meName, :meRole, :meActive
-             from kluser where id = :meId;
+  code = right;
+  exec sql select u.username, u.active,
+                  (select count(*) from klmay m
+                    where m.userid = u.id and m.code = :code)
+             into :meName, :meActive, :has
+             from kluser u where u.id = :meId;
   if sqlcode < 0;
     return sqlProblem('check what you may do');
   elseif sqlcode = 100 or meActive <> 'Y';
     return problem('': 'Your Keel user is no longer active.');
+  elseif code = '' or has > 0;
+    return fine();
   endif;
 
-  select;
-    when action = 'V';
-      return fine();
-    when action = 'C' and (meRole = 'A' or meRole = 'U');
-      return fine();
-    when action = 'C';
-      return problem('': 'You may look, but not change anything.');
-    when action = 'A' and meRole = 'A';
-      return fine();
-    other;
-      return problem('': 'Only a Keel administrator may do this.');
-  endsl;
+  exec sql select lower(left(name, 1)) concat substr(name, 2)
+             into :name from klright where code = :code;
+  if sqlcode <> 0;
+    name = code;
+  endif;
+  return problem('': 'Your roles don''t let you ' + name + '.');
+end-proc;
+
+dcl-proc user_can export;
+  dcl-pi *n ind;
+    right varchar(20) const;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may(right);
+  return result.ok;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -107,17 +165,22 @@ dcl-proc user_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('A');
+  result = user_may('admin');
   if not result.ok;
     return result;
   endif;
 
   clear rec;
   rec.id = id;
-  exec sql select id, username, name, role, coalesce(ibmiuser, ''),
-                  active, changedby, changed
+  exec sql select u.id, u.username, u.name, coalesce(u.ibmiuser, ''),
+                  u.active, u.changedby, u.changed,
+                  coalesce((select cast(left(listagg(r.name, ', ')
+                                    within group (order by r.id), 60)
+                                    as varchar(60))
+                              from kluserrl x join klrole r on r.id = x.roleid
+                             where x.userid = u.id), '')
              into :rec
-             from kluser where id = :rec.id;
+             from kluser u where u.id = :rec.id;
   if sqlcode = 100;
     return problem('': 'There is no user ' + %char(id) + '.');
   elseif sqlcode < 0;
@@ -131,11 +194,15 @@ end-proc;
 // ---------------------------------------------------------------
 dcl-proc user_save export;
   dcl-pi *n likeds(result_t);
-    user likeds(user_t);
+    user    likeds(user_t);
+    roleIds int(10) dim(50);
+    count   int(10) value;
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s i  int(10);
+  dcl-s id int(10);
 
-  result = user_may('A');
+  result = user_may('admin');
   if not result.ok;
     return result;
   endif;
@@ -143,12 +210,11 @@ dcl-proc user_save export;
   rec = user;
   rec.username  = %lower(%trim(rec.username));
   rec.name      = %trim(rec.name);
-  rec.role      = %upper(rec.role);
   rec.ibmiuser  = %upper(%trim(rec.ibmiuser));
   rec.active    = %upper(rec.active);
   rec.changedby = meName;
 
-  result = check();
+  result = check(roleIds: count);
   if not result.ok;
     return result;
   endif;
@@ -156,13 +222,13 @@ dcl-proc user_save export;
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into kluser
-             (username, name, role, ibmiuser, active, changedby)
-      values (:rec.username, :rec.name, :rec.role,
+             (username, name, ibmiuser, active, changedby)
+      values (:rec.username, :rec.name,
               nullif(:rec.ibmiuser, ''), :rec.active, :rec.changedby));
   else;
     exec sql update kluser
                 set username = :rec.username, name = :rec.name,
-                    role = :rec.role, ibmiuser = nullif(:rec.ibmiuser, ''),
+                    ibmiuser = nullif(:rec.ibmiuser, ''),
                     active = :rec.active, changedby = :rec.changedby
               where id = :rec.id and changed = :rec.changed;
     if sqlcode = 100;
@@ -176,17 +242,34 @@ dcl-proc user_save export;
     return sqlProblem('save the user');
   endif;
 
-  user = rec;
-  exec sql select changed into :rec.changed
-             from kluser where id = :rec.id;
-  user.changed = rec.changed;
+  // Anything that goes wrong here leaves them with less, not more
+  exec sql delete from kluserrl where userid = :rec.id;
+  for i = 1 to count;
+    id = roleIds(i);
+    if sqlcode >= 0;
+      exec sql insert into kluserrl (userid, roleid) values (:rec.id, :id);
+    endif;
+  endfor;
+  if sqlcode < 0;
+    return sqlProblem('save their roles');
+  endif;
+  // It fails for those who just gave up being an administrator. It is saved
+  user.id = rec.id;
+  user_get(rec.id: user);
   return fine();
 end-proc;
 
 // ---------------------------------------------------------------
 dcl-proc check;
-  dcl-pi *n likeds(result_t) end-pi;
-  dcl-s others int(10);
+  dcl-pi *n likeds(result_t);
+    roleIds int(10) dim(50);
+    count   int(10) value;
+  end-pi;
+  dcl-s others  int(10);
+  dcl-s i       int(10);
+  dcl-s id      int(10);
+  dcl-s one     char(1);
+  dcl-s isAdmin ind inz(*off);
 
   if rec.username = '';
     return problem('username': 'Type a user name.');
@@ -195,8 +278,6 @@ dcl-proc check;
                              + 'and underscores.');
   elseif rec.name = '';
     return problem('name': 'Type a name.');
-  elseif rec.role <> 'A' and rec.role <> 'U' and rec.role <> 'V';
-    return problem('role': 'The role must be A, U or V.');
   elseif rec.active <> 'Y' and rec.active <> 'N';
     return problem('active': 'Active must be Y or N.');
   endif;
@@ -219,15 +300,38 @@ dcl-proc check;
     endif;
   endif;
 
+  if count < 1 or count > MAX_ROLES;
+    return problem('roles': 'Choose at least one role.');
+  endif;
+  for i = 1 to count;
+    id = roleIds(i);
+    if %lookup(id: roleIds: 1: i) < i;
+      return problem('roles': 'A role is there twice.');
+    endif;
+    exec sql select isadmin into :one from klrole
+              where id = :id
+                and (active = 'Y' or exists (
+                      select 1 from kluserrl
+                       where userid = :rec.id and roleid = :id));
+    if sqlcode < 0;
+      return sqlProblem('check the roles');
+    elseif sqlcode = 100;
+      return problem('roles': 'There is no active role ' + %char(id) + '.');
+    elseif one = 'Y';
+      isAdmin = *on;
+    endif;
+  endfor;
+
   // Never let the last way in to user administration be closed
-  if rec.role <> 'A' or rec.active <> 'Y' or rec.ibmiuser = '';
-    exec sql select count(*) into :others from kluser
-              where role = 'A' and active = 'Y' and ibmiuser is not null
-                and id <> :rec.id;
+  if not isAdmin or rec.active <> 'Y' or rec.ibmiuser = '';
+    exec sql select count(*) into :others
+               from kluser u join klmay m on m.userid = u.id
+              where m.code = 'admin' and u.ibmiuser is not null
+                and u.id <> :rec.id;
     if sqlcode < 0;
       return sqlProblem('check the administrators');
     elseif others = 0;
-      return problem('role': 'Keel needs an active administrator '
+      return problem('roles': 'Keel needs an active administrator '
                            + 'with an IBM i user.');
     endif;
   endif;
@@ -239,16 +343,21 @@ dcl-proc user_listOpen export;
   dcl-pi *n likeds(result_t) end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('A');
+  result = user_may('admin');
   if not result.ok;
     return result;
   endif;
 
   exec sql declare userlist cursor for
-    select id, username, name, role, coalesce(ibmiuser, ''), active,
-           changedby, changed
-      from kluser
-     order by username
+    select u.id, u.username, u.name, coalesce(u.ibmiuser, ''), u.active,
+           u.changedby, u.changed,
+           coalesce((select cast(left(listagg(r.name, ', ')
+                             within group (order by r.id), 60)
+                             as varchar(60))
+                       from kluserrl x join klrole r on r.id = x.roleid
+                      where x.userid = u.id), '')
+      from kluser u
+     order by u.username
      for read only;
 
   exec sql close userlist;
@@ -274,6 +383,272 @@ end-proc;
 
 dcl-proc user_listClose export;
   exec sql close userlist;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc user_roles export;
+  dcl-pi *n likeds(result_t);
+    id      int(10) value;
+    roleIds int(10) dim(50);
+    count   int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s one int(10);
+
+  count = 0;
+  clear roleIds;
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+
+  exec sql declare theirs cursor for
+    select roleid from kluserrl where userid = :id
+     order by roleid
+     for read only;
+  exec sql close theirs;
+  exec sql open theirs;
+  if sqlcode < 0;
+    return sqlProblem('read their roles');
+  endif;
+  dow count < MAX_ROLES;
+    exec sql fetch theirs into :one;
+    if sqlcode <> 0;
+      leave;
+    endif;
+    count += 1;
+    roleIds(count) = one;
+  enddo;
+  exec sql close theirs;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc role_get export;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    role  likeds(role_t);
+    codes varchar(20) dim(100);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s one varchar(20);
+
+  count = 0;
+  clear codes;
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+
+  exec sql select id, name, about, isadmin, active, changedby, changed
+             into :rol from klrole where id = :id;
+  if sqlcode = 100;
+    return problem('': 'There is no role ' + %char(id) + '.');
+  elseif sqlcode < 0;
+    return sqlProblem('read the role');
+  endif;
+  role = rol;
+
+  exec sql declare itsrights cursor for
+    select g.code from klright g
+     where g.code <> 'admin' and (:rol.isadmin = 'Y' or exists (
+           select 1 from klrolert t
+            where t.roleid = :rol.id and t.code = g.code))
+     order by g.seq
+     for read only;
+  exec sql close itsrights;
+  exec sql open itsrights;
+  if sqlcode < 0;
+    return sqlProblem('read its rights');
+  endif;
+  dow count < MAX_RIGHTS;
+    exec sql fetch itsrights into :one;
+    if sqlcode <> 0;
+      leave;
+    endif;
+    count += 1;
+    codes(count) = one;
+  enddo;
+  exec sql close itsrights;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc role_save export;
+  dcl-pi *n likeds(result_t);
+    role  likeds(role_t);
+    codes varchar(20) dim(100);
+    count int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s i     int(10);
+  dcl-s found int(10);
+  dcl-s one   varchar(20);
+  dcl-s was   char(1);
+
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+
+  rol = role;
+  rol.name      = %trim(rol.name);
+  rol.about     = %trim(rol.about);
+  rol.active    = %upper(rol.active);
+  rol.isadmin   = 'N';
+  rol.changedby = meName;
+  if rol.name = '';
+    return problem('name': 'Type a name.');
+  elseif rol.active <> 'Y' and rol.active <> 'N';
+    return problem('active': 'Active must be Y or N.');
+  elseif count < 0 or count > MAX_RIGHTS;
+    return problem('rights': 'That is too many rights.');
+  endif;
+  exec sql select count(*) into :found from klrole
+            where upper(name) = upper(:rol.name) and id <> :rol.id;
+  if sqlcode < 0;
+    return sqlProblem('check the name');
+  elseif found > 0;
+    return problem('name': 'There is already a role with that name.');
+  endif;
+  for i = 1 to count;
+    one = codes(i);
+    exec sql select count(*) into :found from klright
+              where code = :one and code <> 'admin';
+    if sqlcode < 0;
+      return sqlProblem('check the rights');
+    elseif found = 0;
+      return problem('rights': 'A role can''t have the right ' + one + '.');
+    endif;
+  endfor;
+
+  if rol.id = 0;
+    exec sql select id into :rol.id from final table (
+      insert into klrole (name, about, active, changedby)
+      values (:rol.name, :rol.about, :rol.active, :rol.changedby));
+  else;
+    exec sql select isadmin into :was from klrole where id = :rol.id;
+    if sqlcode = 100;
+      return problem('': 'There is no role ' + %char(rol.id) + '.');
+    elseif sqlcode = 0 and was = 'Y';
+      return problem('': 'The administrator role always has every right, '
+                       + 'and can''t be changed.');
+    endif;
+    exec sql update klrole
+                set name = :rol.name, about = :rol.about,
+                    active = :rol.active, changedby = :rol.changedby
+              where id = :rol.id and changed = :rol.changed;
+    if sqlcode = 100;
+      return problem('': 'Someone else changed this role. '
+                       + 'Open it again to see the change.');
+    endif;
+  endif;
+  if sqlcode < 0;
+    return sqlProblem('save the role');
+  endif;
+
+  // Anything that goes wrong here leaves it with less, not more
+  exec sql delete from klrolert where roleid = :rol.id;
+  for i = 1 to count;
+    one = codes(i);
+    if sqlcode >= 0 or sqlcode = -803;      // -803: it's there twice
+      exec sql insert into klrolert (roleid, code) values (:rol.id, :one);
+    endif;
+  endfor;
+  if sqlcode < 0 and sqlcode <> -803;
+    return sqlProblem('save its rights');
+  endif;
+  dou found = 0;
+    exec sql insert into klrolert (roleid, code)
+             select distinct t.roleid, n.needs
+               from klrolert t join klrtneed n on n.code = t.code
+              where t.roleid = :rol.id and not exists (
+                    select 1 from klrolert x
+                     where x.roleid = t.roleid and x.code = n.needs);
+    found = sqlerrd(3);
+    if sqlcode < 0;
+      return sqlProblem('add the rights it needs');
+    elseif sqlcode = 100;
+      found = 0;
+    endif;
+  enddo;
+
+  role = rol;
+  return role_get(rol.id: role: codes: count);
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc role_listOpen export;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+  exec sql declare rolelist cursor for
+    select id, name, about, isadmin, active, changedby, changed
+      from klrole
+     order by isadmin desc, active desc, upper(name)
+     for read only;
+  exec sql close rolelist;
+  exec sql open rolelist;
+  if sqlcode < 0;
+    return sqlProblem('list the roles');
+  endif;
+  return fine();
+end-proc;
+
+dcl-proc role_listNext export;
+  dcl-pi *n ind;
+    role likeds(role_t);
+  end-pi;
+
+  exec sql fetch rolelist into :rol;
+  if sqlcode < 0 or sqlcode = 100;
+    return *off;
+  endif;
+  role = rol;
+  return *on;
+end-proc;
+
+dcl-proc role_listClose export;
+  exec sql close rolelist;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc role_rights export;
+  dcl-pi *n likeds(result_t);
+    rights likeds(right_t) dim(100);
+    count  int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+  exec sql declare allrights cursor for
+    select code, area, name from klright where code <> 'admin'
+     order by seq
+     for read only;
+  exec sql close allrights;
+  exec sql open allrights;
+  if sqlcode < 0;
+    return sqlProblem('list the rights');
+  endif;
+  dow count < MAX_RIGHTS;
+    exec sql fetch allrights into :rgt;
+    if sqlcode <> 0;
+      leave;
+    endif;
+    count += 1;
+    rights(count) = rgt;
+  enddo;
+  exec sql close allrights;
+  return fine();
 end-proc;
 
 // ---------------------------------------------------------------

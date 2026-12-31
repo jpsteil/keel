@@ -9,6 +9,7 @@ dcl-f KLITEMD workstn extdesc('KLITEMD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLITEM_H
 
 dcl-pr partsList extpgm('KLBOMR');
@@ -19,6 +20,7 @@ dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   addNew    ind pos(6);
   toggle    ind pos(7);
+  archives  ind pos(9);
   cancel    ind pos(12);
   sflDsp    ind pos(31);
   sflClr    ind pos(32);
@@ -31,6 +33,10 @@ dcl-ds ind len(99) qualified;
   showStock ind pos(51);
   isError   ind pos(61);
   bad       ind pos(70) dim(7);
+  hidePrice  ind pos(91);
+  hideCost   ind pos(92);
+  hideCredit ind pos(93);
+  hideBooks  ind pos(94);
 end-ds;
 
 dcl-c MAX_ROWS 9999;
@@ -44,12 +50,17 @@ dcl-s rowCount int(10);
 dcl-s loaded   varchar(40);
 dcl-s only     char(1) inz(' ');
 dcl-s message  varchar(76);
+dcl-s archived ind inz(*off);
 dcl-s failed   ind;
 
 result = user_signOn();
 if not result.ok;
   message = result.message;
 endif;
+ind.hidePrice = not user_can('money.price');
+ind.hideCost = not user_can('money.cost');
+ind.hideCredit = not user_can('money.credit');
+ind.hideBooks = not user_can('money.books');
 loadList();
 
 dow not ind.exit;
@@ -68,6 +79,10 @@ dow not ind.exit;
   endif;
 
   select;
+    when ind.archives;
+      archived = not archived;
+      TOPREC = 1;
+      loadList();
     when ind.addNew;
       showItem('A': 0);
       if not ind.exit;
@@ -107,7 +122,8 @@ dcl-proc loadList;
     CTITLE = 'Keel - Items low on stock';
   endif;
 
-  result = item_listOpen(loaded: only);
+  archivedNote();
+  result = item_listOpen(loaded: only: archived);
   if not result.ok;
     if message = '';
       message = result.message;
@@ -154,7 +170,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ITSFL;
-    ind.badOption = (%check(' 256789': SOPT) > 0);
+    ind.badOption = (%check(' 2356789': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -190,6 +206,8 @@ dcl-proc processOptions;
     didOne = *on;
     TOPREC = rrn;
     select;
+      when SOPT = '3';
+        archiveOne('items': SID);
       when SOPT = '2';
         showItem('C': SID);
       when SOPT = '5';
@@ -230,10 +248,12 @@ dcl-proc readItem;
   return result.ok;
 end-proc;
 
-dcl-proc mayChange;
-  dcl-pi *n ind end-pi;
+dcl-proc mayDo;
+  dcl-pi *n ind;
+    right varchar(20) const;
+  end-pi;
 
-  result = user_may('C');
+  result = user_may(right);
   if not result.ok;
     message = result.message;
     failed = *on;
@@ -250,7 +270,8 @@ dcl-proc showItem;
     id   int(10) const;
   end-pi;
 
-  if mode <> 'V' and not mayChange();
+  if mode = 'A' and not mayDo('items.add')
+      or mode = 'C' and not mayDo('items.change');
     return;
   endif;
   clear item;
@@ -344,14 +365,14 @@ dcl-proc changeStock;
   end-pi;
   dcl-s qty packed(13: 3);
 
-  if not mayChange() or not readItem(id);
+  if not mayDo('items.stock') or not readItem(id);
     return;
   endif;
   TITEM = item.sku + '  ' + item.name;
   TDATE = %char(%date(): *iso);
   TREF = '';
   TMSG = '';
-  TCOST = item.cost;
+  TCOST = item.cost;              // 0 when they can't see costs
   ind.bad = *off;
   if kind = 'R';
     TTITLE  = 'Keel - Receive goods';
@@ -455,6 +476,9 @@ dcl-proc showMoves;
         MKIND = 'Received';
       when move.kind = 'S';
         MKIND = 'Shipped';
+        if move.qty > 0;
+          MKIND = 'Returned';
+        endif;
       when move.kind = 'A';
         MKIND = 'Counted';
       when move.kind = 'I';
@@ -478,3 +502,5 @@ dcl-proc showMoves;
   write MVFOOT;
   exfmt MVCTL;
 end-proc;
+
+/copy QRPGLESRC,KLARCH_C

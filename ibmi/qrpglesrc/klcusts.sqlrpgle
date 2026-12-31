@@ -5,10 +5,14 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLCUST_H
 
 dcl-ds rec likeds(customer_t);
 dcl-s  wanted varchar(40);
+dcl-s seeCredit ind;
+dcl-s wantLive  char(1);
 
 exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -20,10 +24,22 @@ dcl-proc cust_get export;
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
-  if not result.ok;
-    return result;
+  result = user_may('customers.see');
+  if result.ok;
+    result = readCust(id: cust);
   endif;
+  if result.ok and not user_can('money.credit');
+    cust.creditlim = 0;
+  endif;
+  return result;
+end-proc;
+
+// Without the right or the hiding, for use in here
+dcl-proc readCust;
+  dcl-pi *n likeds(result_t);
+    id   int(10) value;   // not const: callers may pass rec.id
+    cust likeds(customer_t);
+  end-pi;
 
   clear rec;
   rec.id = id;
@@ -49,8 +65,15 @@ dcl-proc cust_save export;
     cust likeds(customer_t);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-ds company likeds(settings_t);
+  dcl-s was  char(1);
+  dcl-s keep char(1) inz('N');
 
-  result = user_may('C');
+  if cust.id = 0;
+    result = user_may('customers.add');
+  else;
+    result = user_may('customers.change');
+  endif;
   if not result.ok;
     return result;
   endif;
@@ -72,6 +95,32 @@ dcl-proc cust_save export;
     return result;
   endif;
 
+  // Making one inactive is archiving it, which is a right of its own
+  if rec.id <> 0;
+    exec sql select active into :was from klcust where id = :rec.id
+               with nc;
+    if sqlcode = 0 and was <> rec.active;
+      result = arch_check('customers': rec.id: (rec.active = 'N'));
+      if not result.ok;
+        return result;
+      endif;
+    endif;
+  endif;
+
+  // The credit limit stays as it is if they can't see it, and a new
+  // customer gets the company's usual one
+  if not user_can('money.credit');
+    keep = 'Y';
+    rec.creditlim = 0;
+    if rec.id = 0;
+      result = set_get(company);
+      if not result.ok;
+        return result;
+      endif;
+      rec.creditlim = company.creditlim;
+    endif;
+  endif;
+
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into klcust
@@ -87,7 +136,10 @@ dcl-proc cust_save export;
                     phone = :rec.phone, email = :rec.email,
                     address = :rec.address, city = :rec.city,
                     region = :rec.region, postcode = :rec.postcode,
-                    creditlim = :rec.creditlim, taxrate = :rec.taxrate,
+
+                    creditlim = case when :keep = 'Y' then creditlim
+                                     else :rec.creditlim end,
+                    taxrate = :rec.taxrate,
                     active = :rec.active, changedby = :rec.changedby
               where id = :rec.id and changed = :rec.changed;
     if sqlcode = 100;
@@ -127,12 +179,20 @@ end-proc;
 dcl-proc cust_listOpen export;
   dcl-pi *n likeds(result_t);
     search varchar(40) const;
+    archived ind value options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
 
-  result = user_may('V');
+  result = user_may('customers.see');
   if not result.ok;
     return result;
+  endif;
+  seeCredit = user_can('money.credit');
+  wantLive = 'Y';
+  if %parms >= 2;
+    if archived;
+      wantLive = 'N';
+    endif;
   endif;
 
   wanted = %trim(search);
@@ -141,7 +201,8 @@ dcl-proc cust_listOpen export;
            postcode, creditlim, taxrate, active, changed,
            changedby
       from klcust
-     where :wanted = '' or locate(upper(:wanted), upper(name)) > 0
+     where active = :wantLive
+       and (:wanted = '' or locate(upper(:wanted), upper(name)) > 0)
      order by upper(name), id
      for read only;
 
@@ -163,6 +224,9 @@ dcl-proc cust_listNext export;
     return *off;
   endif;
   cust = rec;
+  if not seeCredit;
+    cust.creditlim = 0;
+  endif;
   return *on;
 end-proc;
 
