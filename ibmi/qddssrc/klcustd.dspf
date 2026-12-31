@@ -1,0 +1,119 @@
+     A* Keel: customers.  Compile with CHRID(*JOBCCSID), or @ is wrong on
+     A* a US terminal.
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R CUSFL                     SFL
+     A            SID            9S 0H
+     A            SERR           1A  H
+     A            SOPT           1A  B  9  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SNUM           6Y 0O  9  6EDTCDE(Z)
+     A            SNAME         28A  O  9 14
+     A            SCITY         14A  O  9 44
+     A            SPHONE        14A  O  9 60
+     A            SACTIVE        1A  O  9 77
+     A          R CUCTL                     SFLCTL(CUSFL)
+     A                                      SFLSIZ(0013)
+     A                                      SFLPAG(0012)
+     A                                      OVERLAY
+     A                                      CA06(06)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLCUSTR'
+     A                                  1 32'Keel - Customers'
+     A                                      COLOR(WHT)
+     A                                  3  3'Search by name . . .'
+     A            SRCHNM        30A  B  3 25DSPATR(UL)
+     A                                  5  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  6  5'2=Change   5=Display'
+     A                                      COLOR(BLU)
+     A                                  8  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  8  6'Number'
+     A                                      COLOR(WHT)
+     A                                  8 14'Name'
+     A                                      COLOR(WHT)
+     A                                  8 44'City'
+     A                                      COLOR(WHT)
+     A                                  8 60'Phone'
+     A                                      COLOR(WHT)
+     A                                  8 74'Active'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F6=Add   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A          R CUPNL
+     A                                  1  3'KLCUSTR'
+     A            PTITLE        24A  O  1 29COLOR(WHT)
+     A  51                              3  3'Number  . . .'
+     A  51        PID            6Y 0O  3 18EDTCDE(Z)
+     A                                  5  3'Name  . . . .'
+     A            PNAME         40A  B  5 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  70                                  DSPATR(RI PC)
+     A N50                              5 60'(required)'
+     A                                  6  3'Contact . . .'
+     A            PCONT         40A  B  6 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                  7  3'Phone . . . .'
+     A            PPHONE        20A  B  7 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                  8  3'Email . . . .'
+     A            PEMAIL        60A  B  8 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  71                                  DSPATR(RI PC)
+     A                                 10  3'Address . . .'
+     A            PADDR         40A  B 10 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                 11  3'City  . . . .'
+     A            PCITY         30A  B 11 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                 12  3'State . . . .'
+     A            PREGION       20A  B 12 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                 13  3'Postal code .'
+     A            PPOST         12A  B 13 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A                                 15  3'Credit limit.'
+     A            PLIMIT        11Y 2B 15 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  72                                  DSPATR(RI PC)
+     A                                 15 34'0 means no credit'
+     A                                 16  3'Tax rate %  .'
+     A            PTAX           5Y 3B 16 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  73                                  DSPATR(RI PC)
+     A                                 17  3'Active  . . .'
+     A            PACTIVE        1A  B 17 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  74                                  DSPATR(RI PC)
+     A                                 17 34'Y or N'
+     A  51                             19  3'Last changed.'
+     A  51        PCHG          52A  O 19 18
+     A            PKEYS         60A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

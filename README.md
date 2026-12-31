@@ -1,6 +1,6 @@
 # Keel
 
-A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. Customers are built so far.
+A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. Users, customers and accounting are built so far.
 
 The rules for each part are in an RPG service program on IBM i, with no screens in it. Everything else calls it:
 
@@ -12,6 +12,10 @@ The web page, REST API and MCP server are one Python program that runs on your o
 ## Users
 
 Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. Service program KLUSERS decides what each role may do, and the other service programs ask it before they read or change anything.
+
+## Accounting
+
+Service program KLACCTS holds the rules for accounts, journal entries and balances. An entry must balance, is saved with its lines or not at all, and can't be changed once posted, only reversed. The 5250 screens are KLACCTR (accounts), KLJRNLR (journal entries, F4 lists accounts) and KLTRBALR (trial balance).
 
 ## The web part is being replaced
 
@@ -47,7 +51,7 @@ On a 5250 screen: `CALL KEEL/KLMENUR`
 - `sql/`: the tables and procedures.
 - `keel/`: the web page, REST API and MCP server.
 
-Compile display files with `CHRID(*JOBCCSID)`, or `@` is wrong on a US terminal. After changing KLCUSTS, compile the module, then run CRTSRVPGM with `EXPORT(*SRCFILE) SRCFILE(KEEL/QCLSRC) SRCMBR(KLCUSTS) BNDSRVPGM((KEEL/KLUSERS))`. KLUSERS is built the same way, without BNDSRVPGM.
+Compile display files with `CHRID(*JOBCCSID)`, or `@` is wrong on a US terminal. After changing KLCUSTS, compile the module, then run CRTSRVPGM with `EXPORT(*SRCFILE) SRCFILE(KEEL/QCLSRC) SRCMBR(KLCUSTS) BNDSRVPGM((KEEL/KLUSERS))`. KLACCTS is built the same way, with its module compiled `COMMIT(*CHG)`. KLUSERS is too, without BNDSRVPGM. All three are in binding directory KEEL.
 
 ## Test
 
