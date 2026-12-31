@@ -9,6 +9,14 @@ The rules for each part are in an RPG service program on IBM i, with no screens 
 
 The web page, REST API and MCP server are one Python program that runs on your own computer and reaches IBM i through Mapepire. They read tables directly, but every change goes through the service program.
 
+## Users
+
+Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. Service program KLUSERS decides what each role may do, and the other service programs ask it before they read or change anything.
+
+## The web part is being replaced
+
+The Python program described below was written to run on your own computer, before Keel had users. It can no longer save customers, because KLCUST_SAVE now needs a Keel user. It will be rewritten in Node.js to run on IBM i, with a sign-in page.
+
 ## Set up
 
     python3 -m venv .venv
@@ -39,7 +47,7 @@ On a 5250 screen: `CALL KEEL/KLMENUR`
 - `sql/`: the tables and procedures.
 - `keel/`: the web page, REST API and MCP server.
 
-Compile display files with `CHRID(*JOBCCSID)`, or `@` is wrong on a US terminal. After changing KLCUSTS, compile the module, then run CRTSRVPGM with `EXPORT(*SRCFILE) SRCFILE(KEEL/QCLSRC) SRCMBR(KLCUSTS)`.
+Compile display files with `CHRID(*JOBCCSID)`, or `@` is wrong on a US terminal. After changing KLCUSTS, compile the module, then run CRTSRVPGM with `EXPORT(*SRCFILE) SRCFILE(KEEL/QCLSRC) SRCMBR(KLCUSTS) BNDSRVPGM((KEEL/KLUSERS))`. KLUSERS is built the same way, without BNDSRVPGM.
 
 ## Test
 
