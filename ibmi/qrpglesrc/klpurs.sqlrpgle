@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
@@ -208,6 +209,7 @@ dcl-proc po_save export;
   endif;
 
   ord = po;
+  log_start('pos': ord.id);
   result = writeOrder(lines: count);
   if result.ok;
     exec sql commit;
@@ -219,6 +221,7 @@ dcl-proc po_save export;
     exec sql rollback;
     return result;
   endif;
+  log_save('pos': ord.id);
   return po_get(ord.id: po: lines: count);
 end-proc;
 
@@ -229,7 +232,7 @@ dcl-proc writeOrder;
     count int(10) value;
   end-pi;
   dcl-s i       int(10);
-  dcl-s last    int(10);
+  dcl-s last    int(10) inz(0);
   dcl-s received int(10);
 
   ord.changedby = user_current();
@@ -284,6 +287,51 @@ dcl-proc writeOrder;
       return sqlProblem('save the lines');
     endif;
   endfor;
+  if last > 0;
+    return logLines(last);
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// What changed in the lines, for the log.  The ones just replaced have
+// numbers above last.  An item's lines count as one
+// ---------------------------------------------------------------
+dcl-proc logLines;
+  dcl-pi *n likeds(result_t);
+    last int(10) value;
+  end-pi;
+
+  exec sql
+    insert into kllog (kind, recid, field, about, oldval, newval, needs,
+                       whoby, logged)
+    with was as (select itemid, sum(qty) as qty, max(cost) as cost
+                   from klpoln
+                  where poid = :ord.id and active = 'N' and lineno > :last
+                  group by itemid),
+         now as (select itemid, sum(qty) as qty, max(cost) as cost
+                   from klpoln
+                  where poid = :ord.id and active = 'Y'
+                  group by itemid),
+         diff as (select coalesce(n.itemid, w.itemid) as itemid,
+                         coalesce(w.qty, 0) as wasqty,
+                         coalesce(n.qty, 0) as nowqty,
+                         w.cost as wascost, n.cost as nowcost
+                    from was w full join now n on n.itemid = w.itemid)
+    select 'pos', :ord.id, 'qty', i.sku, varchar(d.wasqty),
+           varchar(d.nowqty), '', :ord.changedby,
+           current timestamp - current timezone
+      from diff d join klitem i on i.id = d.itemid
+     where d.wasqty <> d.nowqty
+    union all
+    select 'pos', :ord.id, 'cost', i.sku, varchar(d.wascost),
+           varchar(d.nowcost), 'money.cost', :ord.changedby,
+           current timestamp - current timezone
+      from diff d join klitem i on i.id = d.itemid
+     where d.wascost <> d.nowcost;
+  if sqlcode < 0;
+    return sqlProblem('log the change');
+  endif;
   return fine();
 end-proc;
 
@@ -300,6 +348,7 @@ dcl-proc po_cancel export;
     return result;
   endif;
   who = user_current();
+  log_start('pos': id);
 
   // Partly received, it counts as received, and the rest is dropped
   exec sql update klpo o
@@ -315,6 +364,7 @@ dcl-proc po_cancel export;
   elseif sqlcode < 0;
     return sqlProblem('cancel the order');
   endif;
+  log_save('pos': id);
   return fine();
 end-proc;
 
@@ -405,6 +455,7 @@ dcl-proc rcpt_post export;
   shp.id = 0;
   shp.slip = %trim(shp.slip);
   shp.receivedby = user_current();
+  log_start('pos': shp.poid);
   result = writeReceipt(qtys);
   if result.ok;
     exec sql commit;
@@ -416,6 +467,9 @@ dcl-proc rcpt_post export;
     exec sql rollback;
     return result;
   endif;
+  log_event('receipts': shp.id: 'added');
+  log_event('pos': shp.poid: 'receipt': %char(shp.id): 'receipts.see');
+  log_save('pos': shp.poid);
   rcpt = shp;
   return fine();
 end-proc;

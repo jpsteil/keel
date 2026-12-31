@@ -10,6 +10,7 @@ dcl-f KLJRNLD workstn extdesc('KLJRNLD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLACCT_H
 
 dcl-ds ind len(99) qualified;
@@ -165,7 +166,8 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn JESFL;
-    ind.badOption = not (SOPT = '' or SOPT = '3' or SOPT = '5' or SOPT = '8');
+    ind.badOption = not (SOPT = '' or SOPT = '1' or SOPT = '3'
+                         or SOPT = '5' or SOPT = '8');
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -201,7 +203,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '3';
+    if SOPT = '1';
+      showNotes('entries': SID: ind.exit);
+    elseif SOPT = '3';
       archiveOne('entries': SID);
     elseif SOPT = '8';
       showEntry('R': SID);

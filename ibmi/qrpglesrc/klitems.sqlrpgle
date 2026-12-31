@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
@@ -151,6 +152,7 @@ dcl-proc item_save export;
     rec.price = 0;
   endif;
 
+  log_start('items': rec.id);
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into klitem
@@ -185,6 +187,7 @@ dcl-proc item_save export;
     return result;
   endif;
   exec sql commit;
+  log_save('items': rec.id);
   return item_get(rec.id: item);
 end-proc;
 

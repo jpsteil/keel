@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
@@ -210,6 +211,7 @@ dcl-proc order_save export;
   endif;
 
   ord = order;
+  log_start('orders': ord.id);
   result = writeOrder(lines: count);
   if result.ok;
     exec sql commit;
@@ -221,6 +223,7 @@ dcl-proc order_save export;
     exec sql rollback;
     return result;
   endif;
+  log_save('orders': ord.id);
   return order_get(ord.id: order: lines: count);
 end-proc;
 
@@ -232,7 +235,7 @@ dcl-proc writeOrder;
   end-pi;
   dcl-ds result likeds(result_t);
   dcl-s i       int(10);
-  dcl-s last    int(10);
+  dcl-s last    int(10) inz(0);
   dcl-s shipped int(10);
 
   result = creditStatus();
@@ -293,6 +296,51 @@ dcl-proc writeOrder;
       return sqlProblem('save the lines');
     endif;
   endfor;
+  if last > 0;
+    return logLines(last);
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// What changed in the lines, for the log.  The ones just replaced have
+// numbers above last.  An item's lines count as one
+// ---------------------------------------------------------------
+dcl-proc logLines;
+  dcl-pi *n likeds(result_t);
+    last int(10) value;
+  end-pi;
+
+  exec sql
+    insert into kllog (kind, recid, field, about, oldval, newval, needs,
+                       whoby, logged)
+    with was as (select itemid, sum(qty) as qty, max(price) as price
+                   from klordln
+                  where orderid = :ord.id and active = 'N' and lineno > :last
+                  group by itemid),
+         now as (select itemid, sum(qty) as qty, max(price) as price
+                   from klordln
+                  where orderid = :ord.id and active = 'Y'
+                  group by itemid),
+         diff as (select coalesce(n.itemid, w.itemid) as itemid,
+                         coalesce(w.qty, 0) as wasqty,
+                         coalesce(n.qty, 0) as nowqty,
+                         w.price as wasprice, n.price as nowprice
+                    from was w full join now n on n.itemid = w.itemid)
+    select 'orders', :ord.id, 'qty', i.sku, varchar(d.wasqty),
+           varchar(d.nowqty), '', :ord.changedby,
+           current timestamp - current timezone
+      from diff d join klitem i on i.id = d.itemid
+     where d.wasqty <> d.nowqty
+    union all
+    select 'orders', :ord.id, 'price', i.sku, varchar(d.wasprice),
+           varchar(d.nowprice), 'money.price', :ord.changedby,
+           current timestamp - current timezone
+      from diff d join klitem i on i.id = d.itemid
+     where d.wasprice <> d.nowprice;
+  if sqlcode < 0;
+    return sqlProblem('log the change');
+  endif;
   return fine();
 end-proc;
 
@@ -361,6 +409,7 @@ dcl-proc order_cancel export;
     return result;
   endif;
   who = user_current();
+  log_start('orders': id);
 
   // Partly shipped, it counts as shipped, and the rest is dropped
   exec sql update klorder o
@@ -377,6 +426,7 @@ dcl-proc order_cancel export;
   elseif sqlcode < 0;
     return sqlProblem('cancel the order');
   endif;
+  log_save('orders': id);
   return fine();
 end-proc;
 
@@ -393,6 +443,7 @@ dcl-proc order_release export;
     return result;
   endif;
   who = user_current();
+  log_start('orders': id);
 
   exec sql update klorder set status = 'O', changedby = :who
             where id = :id and status = 'H'
@@ -402,6 +453,7 @@ dcl-proc order_release export;
   elseif sqlcode < 0;
     return sqlProblem('release the order');
   endif;
+  log_save('orders': id);
   return fine();
 end-proc;
 
@@ -497,6 +549,7 @@ dcl-proc ship_post export;
   shp.carrier   = %trim(shp.carrier);
   shp.tracking  = %trim(shp.tracking);
   shp.shippedby = user_current();
+  log_start('orders': shp.orderid);
   result = writeShipment(qtys);
   if result.ok;
     exec sql commit;
@@ -508,6 +561,10 @@ dcl-proc ship_post export;
     exec sql rollback;
     return result;
   endif;
+  log_event('shipments': shp.id: 'added');
+  log_event('orders': shp.orderid: 'shipment': %char(shp.id):
+            'shipments.see');
+  log_save('orders': shp.orderid);
   ship = shp;
   return fine();
 end-proc;

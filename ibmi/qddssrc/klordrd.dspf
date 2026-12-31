@@ -34,9 +34,9 @@
      A            CSEARCH       30A  B  3 25DSPATR(UL)
      A                                  4  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  5  5'2=Change 3=Archive 4=Cancel 5=Disp-
-     A                                      lay 6=Release hold 7=Ship 8=Pick li-
-     A                                      st'
+     A                                  5  5'1=Notes 2=Change 3=Archive 4=Cance-
+     A                                      l 5=Display 6=Release 7=Ship 8=Pick-
+     A                                       list'
      A                                      COLOR(BLU)
      A                                  7  2'Opt'
      A                                      COLOR(WHT)

@@ -37,6 +37,14 @@ It takes about 70 MB. After each new version of Keel, build the main company fir
 
 Nothing is deleted. Archiving a record (option 3 on the lists, or a button on the web) takes it out of the lists, but it still counts in stock and the books. It can be brought back: F9 on the 5250 lists, or "Archived" on the web, shows what was archived. Unfinished business can't be archived, such as an open order or an unpaid invoice. Service program KLARCHS holds these rules. Lines taken off an order or a parts list are kept too.
 
+## Notes
+
+Every record has notes: customers, vendors, items, orders of all kinds, shipments, receipts, invoices, bills, accounts and journal entries. A note can tell other users about it. They find it in Keel, under the bell on the web page or "Notes for you" on the 5250 menu, and no mail is sent. Only people who may see the record can be told.
+
+With the notes is a log of what was changed on the record: each field with its old and new value, lines of orders, and what came of it, such as a shipment or a payment. Changes to amounts are shown only to those who may see them. What people type in a note is shown to everyone who may see the record, so an amount typed there isn't hidden.
+
+On the web page notes are under each form, and typing @ chooses who to tell. On the 5250 lists they are option 1 (KLNOTER). The API has them at `/notes` under each record, and AI tools have `notes`, `add_note`, `people` and `notes_for_me`. Writing takes the right "Write notes". A note can be removed by who wrote it, or by an administrator. Service program KLNOTES holds the rules, and the others log through it as they save.
+
 ## Company settings
 
 Service program KLSETS (screen KLSETR, and a page on the web) keeps the company's name and address, how many days invoices are due in, what new customers and vendors start with, and the accounts Keel posts to by itself. The library is shown but set in `keel.env`. AI tools can look at these but not change them.
@@ -90,7 +98,7 @@ The same server answers at http://127.0.0.1:8410/mcp, through the same tunnel. M
 
     claude mcp add --transport http --scope user keel http://127.0.0.1:8410/mcp --header "Authorization: Bearer YOUR_TOKEN"
 
-The tool works as you, with your roles: it is offered only what you may do, and amounts you may not see are left out. `overview`, `find`, `get` and `settings` look things up, and each change has a tool of its own. Users, roles, web password codes and tokens can't be reached this way. It speaks protocol 2026-07-28 and the ones back to 2025-03-26, and is in `web/mcp.js`.
+The tool works as you, with your roles: it is offered only what you may do, and amounts you may not see are left out. `overview`, `find`, `get`, `notes` and `settings` look things up, and each change has a tool of its own. Users, roles, web password codes and tokens can't be reached this way. It speaks protocol 2026-07-28 and the ones back to 2025-03-26, and is in `web/mcp.js`.
 
 ## 5250
 
@@ -100,7 +108,7 @@ On a 5250 screen: `KEEL`, or `YOURLIB/KEEL` if its library isn't in your library
 
 - `ibmi/`: the RPG, screen and binder source.
 - `sql/`: the tables and procedures.
-- `web/`: the web server, REST API and MCP server, with the page itself in `web/public/`. There, `views.js` describes the apps, menus and lists, and `web/lists.js` does the searching.
+- `web/`: the web server, REST API and MCP server, with the page itself in `web/public/`. There, `views.js` describes the apps, menus and lists, `notes.js` has the notes and the bell, and `web/lists.js` does the searching.
 - `load.sh` and `build.sh`: put the source into members and build it on IBM i.
 - `company.sh`: add another company.
 

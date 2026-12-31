@@ -32,6 +32,9 @@
      A  67                             19 24'21. Roles'
      A  68                             19 42'22. Company settings'
      A  69                             20  5'23. Tokens for programs'
+     A                                 20 42'24.'
+     A            MNOTES        30A  O 20 46
+     A  71                                  COLOR(WHT)
      A                                 21  3'Selection . .'
      A            CHOICE         2A  B 21 18DSPATR(UL)
      A  40                                  DSPATR(RI PC)

@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLACCT_H
 
@@ -95,6 +96,11 @@ dcl-proc acct_save export;
   endif;
 
   if isNew;
+    log_start('accounts': 0);
+  else;
+    log_start('accounts': acc.acctno);
+  endif;
+  if isNew;
     exec sql insert into klacct
                     (acctno, name, accttype, active, changedby)
              values (:acc.acctno, :acc.name, :acc.type, :acc.active,
@@ -135,6 +141,7 @@ dcl-proc acct_save export;
     return sqlProblem('save the account');
   endif;
 
+  log_save('accounts': acc.acctno);
   return acct_get(acc.acctno: account);
 end-proc;
 
@@ -227,7 +234,11 @@ dcl-proc acct_post export;
   if not result.ok;
     return result;
   endif;
-  return write(entry: lines: count);
+  result = write(entry: lines: count);
+  if result.ok;
+    log_event('entries': entry.id: 'added');
+  endif;
+  return result;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -306,6 +317,8 @@ dcl-proc acct_reverse export;
   endif;
   if result.ok;
     newId = new.id;
+    log_event('entries': newId: 'added');
+    log_event('entries': id: 'reversal': %char(newId));
   endif;
   return result;
 end-proc;

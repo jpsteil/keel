@@ -11,6 +11,7 @@ dcl-f KLBILLD workstn extdesc('KLBILLD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLBILL_H
 
 dcl-ds ind len(99) qualified;
@@ -155,7 +156,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn IVSFL;
-    ind.badOption = (%check(' 358': SOPT) > 0);
+    ind.badOption = (%check(' 1358': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -192,7 +193,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '3';
+    if SOPT = '1';
+      showNotes('bills': SID: ind.exit);
+    elseif SOPT = '3';
       archiveOne('bills': SID);
     else;
       showBill(SID: (SOPT = '8'));

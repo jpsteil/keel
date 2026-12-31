@@ -11,6 +11,7 @@ dcl-f KLPURD workstn extdesc('KLPURD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLPUR_H
 
@@ -202,7 +203,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ORSFL;
-    ind.badOption = (%check(' 23457': SOPT) > 0);
+    ind.badOption = (%check(' 123457': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -238,6 +239,8 @@ dcl-proc processOptions;
     didOne = *on;
     TOPREC = rrn;
     select;
+      when SOPT = '1';
+        showNotes('pos': SID: ind.exit);
       when SOPT = '3';
         archiveOne('pos': SID);
       when SOPT = '2';

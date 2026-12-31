@@ -33,7 +33,8 @@
      A                                      COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'3=Archive  5=Display  8=Reverse'
+     A                                  4  5'1=Notes 3=Archive 5=Display 8=Reve-
+     A                                      rse'
      A                                      COLOR(BLU)
      A                                  4 45'R=Reversed or a reversal'
      A                                      COLOR(BLU)

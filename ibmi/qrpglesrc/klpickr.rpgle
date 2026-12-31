@@ -1,6 +1,7 @@
 **free
 // Keel: choose a customer, vendor or item in a window.  Kind C=customers,
-// V=vendors, I=items, M=items made here.  Search is what was typed so
+// V=vendors, I=items, M=items made here, U=people who may see About, such
+// as orders.  Search is what was typed so
 // far.  Id comes back as 0 if nothing was chosen.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
@@ -12,12 +13,14 @@ dcl-f KLPICKD workstn extdesc('KLPICKD') extfile(*extdesc)
 /copy QRPGLESRC,KLCUST_H
 /copy QRPGLESRC,KLVEND_H
 /copy QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLNOTE_H
 
 dcl-pi *n;
   kind   char(1) const;
   search varchar(40) const;
   id     int(10);
   code   varchar(20);
+  about  varchar(10) const options(*nopass);
 end-pi;
 
 dcl-ds ind len(99) qualified;
@@ -34,6 +37,9 @@ dcl-ds result likeds(result_t);
 dcl-ds cust   likeds(customer_t);
 dcl-ds vend   likeds(vendor_t);
 dcl-ds item   likeds(item_t);
+dcl-s userId   int(10);
+dcl-s userName varchar(30);
+dcl-s fullName varchar(40);
 dcl-s rrn    int(10);
 dcl-s rows   int(10);
 dcl-s loaded varchar(40);
@@ -46,6 +52,8 @@ if kind = 'C';
   KTITLE = 'Choose a customer';
 elseif kind = 'V';
   KTITLE = 'Choose a vendor';
+elseif kind = 'U';
+  KTITLE = 'Choose who to tell';
 endif;
 KSEARCH = search;
 loadList();
@@ -104,6 +112,8 @@ dcl-proc loadList;
     result = cust_listOpen(loaded);
   elseif kind = 'V';
     result = vend_listOpen(loaded);
+  elseif kind = 'U';
+    result = note_peopleOpen(about: loaded);
   else;
     result = item_listOpen(loaded: ' ');
   endif;
@@ -117,6 +127,8 @@ dcl-proc loadList;
       more = cust_listNext(cust);
     elseif kind = 'V';
       more = vend_listNext(vend);
+    elseif kind = 'U';
+      more = note_peopleNext(userId: userName: fullName);
     else;
       more = item_listNext(item);
     endif;
@@ -139,6 +151,10 @@ dcl-proc loadList;
       KID = vend.id;
       KCODE = %char(vend.id);
       KNAME = vend.name;
+    elseif kind = 'U';
+      KID = userId;
+      KCODE = userName;
+      KNAME = fullName;
     else;
       KID = item.id;
       KCODE = item.sku;
@@ -150,6 +166,8 @@ dcl-proc loadList;
     cust_listClose();
   elseif kind = 'V';
     vend_listClose();
+  elseif kind = 'U';
+    note_peopleClose();
   else;
     item_listClose();
   endif;

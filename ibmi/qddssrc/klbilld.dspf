@@ -33,7 +33,8 @@
      A            CTITLE        28A  O  1 29COLOR(WHT)
      A                                  3  3'Search by vendor  . .'
      A            CSEARCH       30A  B  3 25DSPATR(UL)
-     A                                  4  5'3=Archive   5=Display   8=Pay'
+     A                                  4  5'1=Notes   3=Archive   5=Display   -
+     A                                      8=Pay'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)

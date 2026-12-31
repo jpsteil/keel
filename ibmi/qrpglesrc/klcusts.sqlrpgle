@@ -5,6 +5,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLCUST_H
@@ -121,6 +122,7 @@ dcl-proc cust_save export;
     endif;
   endif;
 
+  log_start('customers': rec.id);
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into klcust
@@ -151,6 +153,7 @@ dcl-proc cust_save export;
     return sqlProblem('save the customer');
   endif;
 
+  log_save('customers': rec.id);
   return cust_get(rec.id: cust);
 end-proc;
 

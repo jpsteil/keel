@@ -11,6 +11,7 @@ dcl-f KLSHIPD workstn extdesc('KLSHIPD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLORDR_H
 /copy QRPGLESRC,KLINV_H
 
@@ -151,7 +152,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn SPSFL;
-    ind.badOption = (%check(' 357': SOPT) > 0);
+    ind.badOption = (%check(' 1357': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -186,7 +187,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '3';
+    if SOPT = '1';
+      showNotes('shipments': SID: ind.exit);
+    elseif SOPT = '3';
       archiveOne('shipments': SID);
     else;
       showShipment(SID: (SOPT = '7'));

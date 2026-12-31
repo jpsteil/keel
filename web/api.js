@@ -864,6 +864,87 @@ route('DELETE', '/searches/:id', 'Remove a search you saved', { needs: ANYONE, b
   return searchesOf(user);
 });
 
+// ---- Notes, and what was changed --------------------------------
+
+// Whoever may see a record may read its notes. A change to an amount they
+// may not see is left out. Kind is what KLNOTES calls it
+const NOTED = {
+  customers: ['/customers', 'a customer'], vendors: ['/vendors', 'a vendor'], items: ['/items', 'an item'], orders: ['/orders', 'a sales order'],
+  shipments: ['/shipments', 'a shipment'], invoices: ['/invoices', 'an invoice'], pos: ['/purchase-orders', 'a purchase order'],
+  receipts: ['/receipts', 'a receipt'], bills: ['/bills', 'a bill'], work: ['/work-orders', 'a work order'], accounts: ['/accounts', 'an account'], entries: ['/entries', 'a journal entry'],
+};
+const NOTES_MOST = 200;
+// They are kept in UTC, and given as a time everywhere understands
+const asUtc = (row) => ({ ...row, at: row.at.replace(/^(\d{4}-\d{2}-\d{2}).(\d{2}).(\d{2}).(\d{2}).*$/, '$1T$2:$3:$4Z') });
+
+async function feed(user, kind, id, query = {}) {
+  await readOne(`SELECT RECID FROM KLTITLE WHERE RECID = ? AND KIND = '${kind}'`, [id], 'record');
+  const rows = await read(
+    `SELECT F.TYPE, F.ID, F.WHOBY AS USERNAME, F.NAME, CHAR(F.WROTE) AS AT, F.BODY, F.TELLS, F.SAYS, F.LABEL, F.ABOUT, F.WAS, F.NOW
+       FROM KLFEED F
+      WHERE F.RECID = ? AND F.KIND = '${kind}' ${query.changes === 'N' ? "AND F.TYPE = 'N'" : ''}
+        AND (F.NEEDS = '' OR EXISTS (SELECT 1 FROM KLMAY M WHERE M.USERID = ? AND M.CODE = F.NEEDS))
+      ORDER BY F.WROTE DESC, F.TYPE, F.ID DESC LIMIT ${NOTES_MOST + 1}`, [id, user.id]);
+  return {
+    rows: rows.slice(0, NOTES_MOST).map(asUtc).map((r) => ({
+      type: r.type === 'N' ? 'note' : 'change', id: Number(r.id), at: r.at, username: r.username, name: r.name,
+      ...(r.type === 'N' ? { text: r.body, told: r.tells, mine: r.username === user.username }
+        : { text: r.says, label: r.label, about: r.about, was: r.was, now: r.now }),
+    })),
+    more: rows.length > NOTES_MOST,
+  };
+}
+
+for (const [kind, [path, what]] of Object.entries(NOTED)) {
+  route('GET', `${path}/:id/notes`, `Notes on ${what}, and what was changed on it, newest first`, { needs: `${kind}.see`, query: { changes: 'N for only the notes' } },
+    ({ user, params, query }) => feed(user, kind, +params.id, query));
+  route('POST', `${path}/:id/notes`, `Write a note on ${what}. Those it names are told in Keel only: no mail is sent`, {
+    needs: `${kind}.see notes.write`, made: true,
+    body: { text: text(2000, { required: 'Type the note first.', long: true }), tell: list(text(30), 20, { about: 'User names of those to tell, from /people. They must be able to see the record' }) },
+  }, async ({ user, params, body }) => {
+    await change(user, 'note.add', { id: +params.id, descr: kind, text: body.text, lines: body.tell.map((name) => ({ code: name })) });
+    return feed(user, kind, +params.id);
+  });
+}
+route('DELETE', '/notes/:id', 'Remove a note you wrote. An administrator can remove anyone\'s', { needs: 'notes.write' }, async ({ user, params }) => {
+  await change(user, 'note.remove', { id: +params.id });
+  return {};
+});
+
+route('GET', '/people', 'Who can be told about a kind of record', {
+  needs: 'notes.write', query: { about: `Such as orders: ${Object.keys(NOTED).join(', ')}` },
+}, ({ user, query }) => {
+  if (!Object.hasOwn(NOTED, query.about || '')) throw new Problem(422, `about must be one of ${Object.keys(NOTED).join(', ')}.`, 'about');
+  if (!user.rights.has(`${query.about}.see`)) throw new Problem(403, 'Your roles don\'t let you see those.');
+  return read(`SELECT U.USERNAME, U.NAME FROM KLUSER U JOIN KLMAY M ON M.USERID = U.ID AND M.CODE = ? WHERE U.ACTIVE = 'Y' ORDER BY UPPER(U.NAME), U.ID LIMIT ${MOST}`, [`${query.about}.see`]);
+});
+
+const unread = async (user) => Number((await db.query("SELECT COUNT(*) AS N FROM KLINBOX WHERE USERID = ? AND SEEN = 'N'", [user.id]))[0].n);
+route('GET', '/inbox', 'Notes you were told about, newest first, and how many are new', { needs: ANYONE, query: { all: 'Y for those you have seen too' } }, async ({ user, query }) => ({
+  count: await unread(user),
+  rows: (await read(
+    `SELECT I.ID, I.KIND, I.RECID, I.NAME, CHAR(I.WROTE) AS AT, I.BODY AS TEXT, I.SEEN,
+            COALESCE((SELECT T.TITLE FROM KLTITLE T WHERE T.KIND = I.KIND AND T.RECID = I.RECID), '') AS TITLE
+       FROM KLINBOX I WHERE I.USERID = ? ${query.all === 'Y' ? '' : "AND I.SEEN = 'N'"} ORDER BY I.ID DESC LIMIT 100`, [user.id]))
+    .map(asUtc).map((r) => ({ ...r, id: Number(r.id), recid: Number(r.recid), path: NOTED[r.kind][0] })),
+}));
+// For the bell. In a browser it also says which other companies have some
+route('GET', '/inbox/count', 'How many notes you were told about and have not seen', { needs: ANYONE }, async ({ user }) => {
+  const count = await unread(user);
+  if (user.kind !== 'S') return { count };
+  const others = [];
+  for (const one of await auth.companiesOf(user.id, true)) {
+    if (one.id === user.company.id) continue;
+    const there = await db.within(one.library, () => unread(user));
+    if (there) others.push({ id: one.id, name: one.name, count: there });
+  }
+  return { count, others };
+});
+route('POST', '/inbox/seen', 'Mark one of them as seen, or all of them', { needs: ANYONE, body: { id: number(9, 0, { about: 'The note. All of them if left out' }) } }, async ({ user, body }) => {
+  await change(user, 'note.seen', { id: body.id });
+  return { count: await unread(user) };
+});
+
 // ---- What there is, as OpenAPI ----------------------------------
 
 // What the fields mean, where the name alone doesn't say

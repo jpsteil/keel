@@ -10,6 +10,7 @@ dcl-f KLWORKD workstn extdesc('KLWORKD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLWORK_H
 
@@ -182,7 +183,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn WOSFL;
-    ind.badOption = (%check(' 34567': SOPT) > 0);
+    ind.badOption = (%check(' 134567': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -217,7 +218,9 @@ dcl-proc processOptions;
     endif;
     didOne = *on;
     TOPREC = rrn;
-    if SOPT = '3';
+    if SOPT = '1';
+      showNotes('work': SID: ind.exit);
+    elseif SOPT = '3';
       archiveOne('work': SID);
     else;
       showWork(SID: SOPT);

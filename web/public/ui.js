@@ -38,6 +38,7 @@ const DRAWINGS = {
   accounting: 'M5 4h14v16H5zM8 8h8M8 12h2M14 12h2M8 16h2M14 16h2', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M9 15v4M4 12h16',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20', down: 'M6 9l6 6 6-6', left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6',
   filter: 'M4 5h16l-6 8v6l-4-2v-4z', group: 'M4 6h10M8 12h12M8 18h12', star: 'M12 4l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8z',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
   gear: 'M12 6h.01M12 12h.01M12 18h.01', close: 'M7 7l10 10M17 7L7 17', check: 'M5 12l5 5 9-11', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0',
 };
 export const icon = (name) => svg('svg', { viewBox: '0 0 24 24', class: `icon ${name}`, 'aria-hidden': 'true' }, svg('path', { d: DRAWINGS[name] }));

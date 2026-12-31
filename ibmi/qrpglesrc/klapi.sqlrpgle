@@ -19,6 +19,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLVEND_H
 /copy QRPGLESRC,KLPUR_H
 /copy QRPGLESRC,KLBILL_H
+/copy QRPGLESRC,KLNOTE_H
 
 // Only a role's rights may take more than 40
 dcl-c MAX_LINES 40;
@@ -47,9 +48,10 @@ end-ds;
 
 // Their lines.  Code is an item or an account, and amount a price, a
 // cost, or a debit (above 0) or credit.  For a role, code is a right; for
-// a user, a role's number; for settings, a setting, and qty the account
+// a user, a role's number; for a note, the name of a user to tell; for
+// settings, a setting, and qty the account
 dcl-ds rows qualified dim(100);
-  code   varchar(20);
+  code   varchar(30);
   qty    packed(13: 4);
   amount packed(15: 4);
 end-ds;
@@ -134,6 +136,12 @@ dcl-proc doIt;
       return setSave();
     when action = 'arch.set';
       return arch_set(%trim(req.descr): req.id: (req.kind = 'A'));
+    when action = 'note.add';
+      return noteAdd();
+    when action = 'note.remove';
+      return note_remove(req.id);
+    when action = 'note.seen';
+      return note_seen(req.id);
     when action = 'inv.credit';
       return invCredit();
     when action = 'user.code';
@@ -220,7 +228,7 @@ dcl-proc readRequest;
     select coalesce(t.code, ''), coalesce(t.qty, 0), coalesce(t.amount, 0)
       from json_table(:js, 'lax $.lines[*]' columns(
              n      for ordinality,
-             code   varchar(20)   path 'lax $.code',
+             code   varchar(30)   path 'lax $.code',
              qty    decimal(13,4) path 'lax $.qty',
              amount decimal(15,4) path 'lax $.amount')) as t
      order by t.n
@@ -442,6 +450,31 @@ dcl-proc setSave;
     accts(i).acctno = rows(i).qty;
   endfor;
   return set_save(one: accts: rowCount);
+end-proc;
+
+// Descr is the kind of record, and the lines are who to tell.  The note is
+// read as UTF-8, so that nothing typed is lost
+dcl-proc noteAdd;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s note  varchar(6000) ccsid(*utf8);
+  dcl-s names varchar(30) dim(20);
+  dcl-s i     int(10);
+
+  exec sql
+    select coalesce(t.note, '') into :note
+      from json_table(:js, 'lax $' columns(
+             note varchar(6000) ccsid 1208 path 'lax $.text')) as t;
+  if sqlcode <> 0;
+    return sqlProblem('read the note');
+  elseif rowCount > %elem(names);
+    return problem('tell': 'You can tell up to 20 people.');
+  endif;
+  for i = 1 to rowCount;
+    names(i) = rows(i).code;
+  endfor;
+  result = note_add(%trim(req.descr): req.id: note: names: rowCount: madeId);
+  return result;
 end-proc;
 
 // Sku is Y if the goods come back into stock

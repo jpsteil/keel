@@ -10,6 +10,7 @@ dcl-f KLMENUD workstn extdesc('KLMENUD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLSET_H
+/copy QRPGLESRC,KLNOTE_H
 
 dcl-pr qcmdexc extpgm('QSYS/QCMDEXC');
   command char(100) const;
@@ -26,6 +27,7 @@ dcl-ds ind len(99) qualified;
   cancel    ind pos(12);
   badChoice ind pos(40);
   may       ind pos(51) dim(19);      // choices 1 to 15, then 20 to 23
+  unread    ind pos(71);              // there are notes for you
   others    ind pos(70);              // there are other companies to go to
 end-ds;
 
@@ -36,6 +38,7 @@ dcl-s count  int(10);
 dcl-s i      int(10);
 dcl-s number int(10);
 dcl-s place  int(10);
+dcl-s unread int(10);
 
 dcl-pr customers extpgm('KLCUSTR') end-pr;
 dcl-pr accounts  extpgm('KLACCTR') end-pr;
@@ -56,6 +59,7 @@ dcl-pr users     extpgm('KLUSERR') end-pr;
 dcl-pr roles     extpgm('KLROLER') end-pr;
 dcl-pr settings  extpgm('KLSETR') end-pr;
 dcl-pr tokens    extpgm('KLTOKR') end-pr;
+dcl-pr inbox     extpgm('KLINBR') end-pr;
 
 // The very first person to open Keel is its administrator
 result = user_first();
@@ -87,6 +91,12 @@ dow *on;
   ind.may(17) = ind.may(16);
   ind.may(18) = user_can('settings.see');
   ind.may(19) = ind.may(16);
+  unread = note_unread();
+  ind.unread = (unread > 0);
+  MNOTES = 'Notes for you';
+  if unread > 0;
+    MNOTES = %trimr(MNOTES) + ' (' + %char(unread) + ' new)';
+  endif;
   MUSER = user_current();
   evalr MUSER = %trimr(MUSER);
   MCOMP = '';
@@ -136,6 +146,10 @@ dow *on;
   if not result.ok;
     MMSG = result.message;
     ind.badChoice = *on;
+    iter;
+  elseif number = 24;
+    CHOICE = '';
+    inbox();
     iter;
   elseif place = 0 or not ind.may(place);
     MMSG = 'Choose a number from the list.';

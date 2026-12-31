@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLARCH_H
 
 dcl-ds what_t qualified template;
@@ -349,6 +350,13 @@ dcl-proc arch_set export;
   endif;
   if sqlcode < 0;
     return sqlProblem('do that for its payments');
+  endif;
+  if kind <> 'moves' and kind <> 'credits';
+    if archive;
+      log_event(kind: id: 'archived');
+    else;
+      log_event(kind: id: 'restored');
+    endif;
   endif;
   return fine();
 end-proc;

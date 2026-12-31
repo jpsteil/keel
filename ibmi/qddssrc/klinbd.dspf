@@ -1,0 +1,52 @@
+     A* Keel: notes someone was told about.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R IBSFL                     SFL
+     A            SID            9S 0H
+     A            SREC           9S 0H
+     A            SKIND         10A  H
+     A            SERR           1A  H
+     A            SOPT           1A  B  7  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SNEW           3A  O  7  6COLOR(WHT)
+     A            SWROTE        16A  O  7 10
+     A            SNAME         16A  O  7 28
+     A            STITLE        34A  O  7 46
+     A          R IBCTL                     SFLCTL(IBSFL)
+     A                                      SFLSIZ(0015)
+     A                                      SFLPAG(0014)
+     A                                      OVERLAY
+     A                                      CA07(07)
+     A                                      CA10(10)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLINBR'
+     A                                  1 31'Keel - Notes for you'
+     A                                      COLOR(WHT)
+     A                                  3  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  4  5'5=Read the notes'
+     A                                      COLOR(BLU)
+     A                                  6  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  6 10'When'
+     A                                      COLOR(WHT)
+     A                                  6 28'From'
+     A                                      COLOR(WHT)
+     A                                  6 46'About'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F7=New or all   F10=Mark-
+     A                                       all as seen   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

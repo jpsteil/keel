@@ -10,6 +10,7 @@ dcl-f KLITEMD workstn extdesc('KLITEMD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLITEM_H
 
 dcl-pr partsList extpgm('KLBOMR');
@@ -170,7 +171,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ITSFL;
-    ind.badOption = (%check(' 2356789': SOPT) > 0);
+    ind.badOption = (%check(' 12356789': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -206,6 +207,8 @@ dcl-proc processOptions;
     didOne = *on;
     TOPREC = rrn;
     select;
+      when SOPT = '1';
+        showNotes('items': SID: ind.exit);
       when SOPT = '3';
         archiveOne('items': SID);
       when SOPT = '2';

@@ -30,7 +30,8 @@
      A            CTITLE        30A  O  1 28COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'3=Archive   5=Display   7=Invoice'
+     A                                  4  5'1=Notes   3=Archive   5=Display   -
+     A                                      7=Invoice'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)

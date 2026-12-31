@@ -28,9 +28,11 @@ function one(spec, value, name) {
   if (spec.kind === 'text') {
     if (typeof value !== 'string') throw new Problem(422, `${name} must be text.`, name);
     // Raw is for passwords, which are taken exactly as typed
-    const trimmed = spec.raw ? value : value.trim();
+    const trimmed = spec.raw ? value : spec.long ? value.replace(/\r\n?/g, '\n').trim() : value.trim();
     if (trimmed.length > spec.max) throw new Problem(422, `Use at most ${spec.max} characters.`, name);
-    if (/[\u0000-\u001f]/.test(trimmed)) throw new Problem(422, 'Use one line of plain text.', name);
+    // Long is for notes, which can have more than one line
+    if (spec.long && /[\u0000-\u0008\u000b-\u001f]/.test(trimmed)) throw new Problem(422, 'Use plain text.', name);
+    if (!spec.long && /[\u0000-\u001f]/.test(trimmed)) throw new Problem(422, 'Use one line of plain text.', name);
     if (spec.of && trimmed && !spec.of.includes(trimmed)) {
       throw new Problem(422, `${name} must be one of ${spec.of.join(', ')}.`, name);
     }

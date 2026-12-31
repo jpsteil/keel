@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
@@ -86,6 +87,7 @@ dcl-proc inv_post export;
   end-pi;
   dcl-ds result  likeds(result_t);
   dcl-ds company likeds(settings_t);
+  dcl-s  orderid int(10);
 
   newId = 0;
   result = user_may('invoices.add');
@@ -117,6 +119,13 @@ dcl-proc inv_post export;
     return result;
   endif;
   newId = rec.id;
+  log_event('invoices': newId: 'added');
+  log_event('shipments': shipid: 'invoice': %char(newId): 'invoices.see');
+  exec sql select orderid into :orderid from klship where id = :shipid
+             with nc;
+  if sqlcode = 0;
+    log_event('orders': orderid: 'invoice': %char(newId): 'invoices.see');
+  endif;
   return fine();
 end-proc;
 
@@ -234,7 +243,10 @@ dcl-proc inv_pay export;
   endif;
   if not result.ok;
     exec sql rollback;
+    return result;
   endif;
+  log_event('invoices': id: 'payment': ref);
+  log_event('invoices': id: 'amount': %char(amount): 'money.price');
   return result;
 end-proc;
 
@@ -361,6 +373,9 @@ dcl-proc inv_credit export;
     return result;
   endif;
   credit = crd;
+  log_event('invoices': crd.invid: 'credit': %char(crd.id));
+  log_event('invoices': crd.invid: 'credited': %char(crd.total):
+            'money.price');
   return fine();
 end-proc;
 

@@ -30,7 +30,8 @@
      A                                      COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'2=Change   3=Archive   5=Display'
+     A                                  4  5'1=Notes   2=Change   3=Archive   5-
+     A                                      =Display'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)

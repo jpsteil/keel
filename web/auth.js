@@ -61,10 +61,11 @@ async function countTry(userId) {
 }
 
 // The companies someone may go into, the main one first
-const companiesOf = async (userId) => (await db.query(
-  `SELECT C.ID, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS NAME FROM KLCOMP C
+// The page has no use for the libraries, so they are only there if asked for
+const companiesOf = async (userId, libraries) => (await db.query(
+  `SELECT C.ID, C.LIBRARY, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS NAME FROM KLCOMP C
     WHERE C.ACTIVE = 'Y' AND C.ID IN (SELECT E.COMPID FROM KLENTER E WHERE E.USERID = ?)
-    ORDER BY C.ISMAIN DESC, UPPER(C.NAME), C.ID`, [userId])).map((c) => ({ id: +c.id, name: c.name.trim() }));
+    ORDER BY C.ISMAIN DESC, UPPER(C.NAME), C.ID`, [userId])).map((c) => ({ id: +c.id, name: c.name.trim(), ...(libraries && { library: c.library.trim() }) }));
 
 // Without a company it is for the first one they may go into
 async function startSession(userId, kind, name, expires, companyId) {

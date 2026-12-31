@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLITEM_H
@@ -128,7 +129,9 @@ dcl-proc bom_save export;
   endif;
   if not result.ok;
     exec sql rollback;
+    return result;
   endif;
+  log_event('items': itemid: 'parts');
   return result;
 end-proc;
 
@@ -323,6 +326,7 @@ dcl-proc work_add export;
     return result;
   endif;
   work.id = rec.id;
+  log_event('work': rec.id: 'added');
   return fine();
 end-proc;
 
@@ -338,6 +342,7 @@ dcl-proc work_issue export;
   if not result.ok;
     return result;
   endif;
+  log_start('work': id);
   result = issueParts(id: movedate);
   if result.ok;
     exec sql commit;
@@ -347,7 +352,9 @@ dcl-proc work_issue export;
   endif;
   if not result.ok;
     exec sql rollback;
+    return result;
   endif;
+  log_save('work': id);
   return result;
 end-proc;
 
@@ -413,6 +420,7 @@ dcl-proc work_finish export;
   elseif qty <= 0;
     return problem('qty': 'Type how many were made.');
   endif;
+  log_start('work': id);
   result = finishWork(id: qty: movedate);
   if result.ok;
     exec sql commit;
@@ -422,7 +430,9 @@ dcl-proc work_finish export;
   endif;
   if not result.ok;
     exec sql rollback;
+    return result;
   endif;
+  log_save('work': id);
   return result;
 end-proc;
 
@@ -472,6 +482,7 @@ dcl-proc work_cancel export;
     return result;
   endif;
   who = user_current();
+  log_start('work': id);
   exec sql update klwork set status = 'X', changedby = :who
             where id = :id and status = 'O'
              with nc;
@@ -480,6 +491,7 @@ dcl-proc work_cancel export;
   elseif sqlcode < 0;
     return sqlProblem('cancel the work order');
   endif;
+  log_save('work': id);
   return fine();
 end-proc;
 

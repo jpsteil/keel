@@ -4,6 +4,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
 /copy QRPGLESRC,KLBILL_H
@@ -78,6 +79,7 @@ dcl-proc bill_post export;
     bill likeds(bill_t);
   end-pi;
   dcl-ds result likeds(result_t);
+  dcl-s  poid int(10);
 
   result = user_may('bills.add');
   if not result.ok;
@@ -115,6 +117,13 @@ dcl-proc bill_post export;
     return result;
   endif;
   bill = rec;
+  log_event('bills': rec.id: 'added');
+  log_event('receipts': rec.rcptid: 'bill': %char(rec.id): 'bills.see');
+  exec sql select poid into :poid from klrcpt where id = :rec.rcptid
+             with nc;
+  if sqlcode = 0;
+    log_event('pos': poid: 'bill': %char(rec.id): 'bills.see');
+  endif;
   return fine();
 end-proc;
 
@@ -238,7 +247,10 @@ dcl-proc bill_pay export;
   endif;
   if not result.ok;
     exec sql rollback;
+    return result;
   endif;
+  log_event('bills': id: 'payment': ref);
+  log_event('bills': id: 'amount': %char(amount): 'money.cost');
   return result;
 end-proc;
 

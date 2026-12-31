@@ -33,8 +33,8 @@
      A            CTITLE        28A  O  1 29COLOR(WHT)
      A                                  3  3'Search by customer  .'
      A            CSEARCH       30A  B  3 25DSPATR(UL)
-     A                                  4  5'3=Archive   5=Display   8=Take a p-
-     A                                      ayment   9=Credit or void'
+     A                                  4  5'1=Notes  3=Archive  5=Display  8=T-
+     A                                      ake a payment  9=Credit or void'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)

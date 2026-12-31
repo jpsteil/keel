@@ -5,6 +5,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLVEND_H
 
@@ -90,6 +91,7 @@ dcl-proc vend_save export;
     endif;
   endif;
 
+  log_start('vendors': rec.id);
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into klvend
@@ -117,6 +119,7 @@ dcl-proc vend_save export;
     return sqlProblem('save the vendor');
   endif;
 
+  log_save('vendors': rec.id);
   return vend_get(rec.id: vend);
 end-proc;
 

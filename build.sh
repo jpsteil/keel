@@ -107,22 +107,25 @@ tables klarch   KLORDERX1
 tables klset    KLSETACX1
 tables klcred   KLCREDX1
 [ "$lib" = "$main" ] && tables klcomp KLCOMPX1
+tables klnote   KLLOGX1
 procedures klrights
 procedures klenter
+procedures klnotev
 
 service KLUSERS *NONE 'Keel: users'
-service KLARCHS *NONE 'Keel: archiving' "KLUSERS"
+service KLNOTES *CHG  'Keel: notes and the log' "KLUSERS"
+service KLARCHS *NONE 'Keel: archiving' "KLUSERS KLNOTES"
 service KLSETS  *NONE 'Keel: company settings' "KLUSERS"
-service KLCUSTS *NONE 'Keel: customers' "KLUSERS KLARCHS KLSETS"
-service KLACCTS *CHG  'Keel: accounting' "KLUSERS KLARCHS"
-service KLITEMS *CHG  'Keel: items and stock' "KLUSERS KLACCTS KLARCHS KLSETS"
-service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUSERS KLACCTS KLITEMS KLSETS"
-service KLINVS  *CHG  'Keel: invoices and payments' "KLUSERS KLACCTS KLITEMS KLSETS"
-service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITEMS KLSETS"
-service KLVENDS *NONE 'Keel: vendors' "KLUSERS KLARCHS"
-service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS KLSETS"
-service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS KLSETS"
-service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS KLARCHS KLSETS" KEELAPI
+service KLCUSTS *NONE 'Keel: customers' "KLUSERS KLARCHS KLSETS KLNOTES"
+service KLACCTS *CHG  'Keel: accounting' "KLUSERS KLARCHS KLNOTES"
+service KLITEMS *CHG  'Keel: items and stock' "KLUSERS KLACCTS KLARCHS KLSETS KLNOTES"
+service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLINVS  *CHG  'Keel: invoices and payments' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLVENDS *NONE 'Keel: vendors' "KLUSERS KLARCHS KLNOTES"
+service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS KLSETS KLNOTES"
+service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS KLARCHS KLSETS KLNOTES" KEELAPI
 procedures klapi
 procedures klcust_save
 
@@ -147,6 +150,8 @@ screen KLOWED   'Keel: what we owe screen'
 screen KLROLED  'Keel: role screens'
 screen KLSETD   'Keel: company settings screen'
 screen KLTOKD   'Keel: tokens screen'
+screen KLNOTED  'Keel: notes screens'
+screen KLINBD   'Keel: notes for you screen'
 screen KLMENUD  'Keel: main menu'
 screen KLCOMPD  'Keel: company screen'
 
@@ -171,6 +176,8 @@ program KLOWER   'Keel: what we owe program'
 program KLROLER  'Keel: role screens program'
 program KLSETR   'Keel: company settings program'
 program KLTOKR   'Keel: tokens program'
+program KLNOTER  'Keel: notes on a record'
+program KLINBR   'Keel: notes for you'
 program KLPKLR   'Keel: print a picking list'
 program KLMENUR  'Keel: main menu program'
 program KLCOMPR  'Keel: choose a company'

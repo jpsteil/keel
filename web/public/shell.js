@@ -3,6 +3,7 @@
 
 import { me, setMe, root, page, h, icon, dropdown, get, put, post, can, mayOpen, money, form, dialog, ApiError } from './ui.js';
 import { APPS, VIEWS } from './views.js';
+import { notesFor, bell, bellButton } from './notes.js';
 
 // ---- Going places -----------------------------------------------
 
@@ -86,17 +87,21 @@ function bar(name) {
       ? dropdown([text], () => to.map(([one, where]) => menuLink(one, where)))
       : menuLink(text, to)))),
     h('div', { class: 'who' },
+      bellButton(),
       me.companies.length > 1 ? dropdown([me.company.name || 'Company', icon('down')], () => me.companies.map((c) => h('button', {
         type: 'button', 'data-closes': true, class: c.id === me.company.id ? 'on' : undefined, onclick: () => enter(c.id) }, c.name)), { name: 'Change company', cls: 'company' })
         : me.company.name && h('span', { class: 'company' }, me.company.name),
       dropdown([icon('user'), h('span', {}, me.name)], () => [h('a', { href: '#/account' }, 'My account'), h('button', { type: 'button', 'data-closes': true, onclick: () => page.signOut() }, 'Sign out')], { name: `Signed in as ${me.name}` })));
 }
 
+bell.enter = (company) => enter(company);
 async function enter(company) {
   if (company === me.company.id || !mayLeave()) return;
   try {
     await put('/session', { company });
     setMe(await get('/session'));
+    bell.count = 0;
+    bell.others = [];
     trail = [];
     history.replaceState(null, '', '#/home');
     page.render();
@@ -207,6 +212,7 @@ const pairs = (list) => h('dl', {}, list.filter((one) => one && one[1] !== undef
 // edit:    { fields, values, save, isNew } when it can be changed here
 // tabs:    [name, content]
 // foot:    a last line
+// Under it come the notes on the record, if it is of a kind that has them
 export function sheet(title, o) {
   const [, name, id] = pathOf(location.hash).split('/');
   const save = h('button', { type: 'submit', class: 'main', form: 'record' }, 'Save');
@@ -235,6 +241,7 @@ export function sheet(title, o) {
       o.stats?.some(Boolean) && h('div', { class: 'stats' }, o.stats),
       h('div', { class: 'titles' }, o.kind && h('span', {}, o.kind), h('h2', {}, o.heading || title)),
       inside),
-    o.foot && h('p', { class: 'muted foot' }, o.foot));
+    o.foot && h('p', { class: 'muted foot' }, o.foot),
+    notesFor(name, id));
 }
 export { can };

@@ -61,6 +61,7 @@ MERGE INTO &LIB.KLRIGHT R USING (VALUES
  ('settings.see', 'Company settings', 'See company settings', 550),
  ('settings.change', 'Company settings', 'Change company settings', 560),
  ('tokens.make', 'Programs', 'Make tokens for programs', 570),
+ ('notes.write', 'Notes', 'Write notes', 575),
  ('money.price', 'Amounts', 'See prices and sales amounts', 580),
  ('money.cost', 'Amounts', 'See costs and purchase amounts', 590),
  ('money.credit', 'Amounts', 'See credit limits and who owes what', 600),

@@ -68,7 +68,13 @@ async function main() {
     server.kill();
     const libraries = (await db.query('SELECT LIBRARY FROM KLCOMP')).map((c) => c.library);
     for (const { id } of made) {
-      for (const library of libraries) await db.within(library, () => db.change('DELETE FROM KLUSERRL WHERE USERID = ?', [id]));
+      for (const library of libraries) {
+        await db.within(library, async () => {
+          await db.change('DELETE FROM KLUSERRL WHERE USERID = ?', [id]);
+          await db.change('DELETE FROM KLNOTETO WHERE USERID = ? OR NOTEID IN (SELECT ID FROM KLNOTE WHERE USERID = ?)', [id, id]);
+          await db.change('DELETE FROM KLNOTE WHERE USERID = ?', [id]);
+        });
+      }
       await db.change('DELETE FROM KLSESS WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLFAV WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLWEBPW WHERE USERID = ?', [id]);
@@ -190,7 +196,7 @@ async function mcp(admin, viewer, tokens, day, vendor, lamp) {
   // A viewer sees and does only what they may
   const asViewer = { token: tokens.viewer };
   const seen = (await ask('tools/list', {}, asViewer)).body.result.tools.map((t) => t.name);
-  ok('viewer\'s tools', seen.join() === 'overview,find,get,settings', seen);
+  ok('viewer\'s tools', seen.join() === 'overview,find,get,settings,notes,notes_for_me', seen);
   await good('find', { what: 'items' }, (r) => r.rows.length > 3, asViewer);
   for (const [name, args] of [['add_customer', { name: 'No' }], ['change_customer', { id: 1, name: 'No' }], ['ship_order', { id: 1, date: day }]]) {
     await refused(name, args, 'roles don\'t let you', asViewer);
@@ -291,10 +297,10 @@ async function access(admin, day, vendor, lamp) {
   const names = 'name contact phone email address city region postcode sku unit username ibmiuser about taxno ref carrier tracking'.split(' ');
   const full = JSON.stringify({
     ...Object.fromEntries(names.map((name) => [name, 'x'])), id: 1, party: 1, descr: 'customers', kind: 'A', type: 'A', active: 'Y', acctno: 1000, date: day,
-    creditlim: 1, taxrate: 1, terms: 1, invdays: 1, price: 1, reorder: 1, qty: 1, amount: 1, unitcost: 1, freight: 1, changed: '2026-01-01-00.00.00.000000', lines: [],
+    creditlim: 1, taxrate: 1, terms: 1, invdays: 1, price: 1, reorder: 1, qty: 1, amount: 1, unitcost: 1, freight: 1, changed: '2026-01-01-00.00.00.000000', text: 'x', lines: [],
   });
   for (const action of ['cust.save', 'vend.save', 'item.save', 'acct.add', 'acct.save', 'user.save', 'role.save', 'set.save', 'arch.set', 'inv.credit', 'user.code', 'token.end', 'item.stock', 'bom.save',
-    'entry.post', 'entry.reverse', 'order.save', 'order.cancel', 'order.release', 'ship.post', 'inv.post', 'inv.pay', 'po.save', 'po.cancel', 'rcpt.post', 'bill.post', 'bill.pay', 'work.add', 'work.issue', 'work.finish', 'work.cancel']) {
+    'entry.post', 'entry.reverse', 'order.save', 'order.cancel', 'order.release', 'ship.post', 'inv.post', 'inv.pay', 'po.save', 'po.cancel', 'rcpt.post', 'bill.post', 'bill.pay', 'work.add', 'work.issue', 'work.finish', 'work.cancel', 'note.add', 'note.remove']) {
     const [got] = await db.query('CALL KLAPI(?, ?, ?)', [nobody.id, action, full]);
     ok(`no roles, RPG ${action}`, got.ok === 'N' && /roles don't let you/.test(got.message), got);
   }
@@ -367,7 +373,7 @@ async function access(admin, day, vendor, lamp) {
   const T = { Authorization: `Bearer ${(await call(maker.auth, 'POST', '/api/tokens', { name: 't' })).body.token}` };
   const toolList = async () => (await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools;
   const before = await toolList();
-  ok('tools by right', before.map((t) => t.name).join() === 'overview,find,get' && before[1].inputSchema.properties.what.enum.join() === 'items', before);
+  ok('tools by right', before.map((t) => t.name).join() === 'overview,find,get,notes,notes_for_me' && before[1].inputSchema.properties.what.enum.join() === 'items', before);
   const find = await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { what: 'items' } } });
   ok('no amounts for AI', amountsIn(JSON.parse(find.body.result.content[0].text)).length === 0 && !find.body.result.isError, find);
   const other = await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { what: 'customers' } } });
@@ -536,6 +542,126 @@ async function companies(admin, day) {
     await inThere(() => db.change("DELETE FROM KLCUST WHERE NAME LIKE 'Company test%'"));
   }
   ok('back here', (await enter(both, here)).status === 200 && (await session(both)).company.id === here);
+}
+
+// Notes on records, who is told, and the log of what was changed
+async function notes(admin, day, vendor, lamp) {
+  const A = admin.auth;
+  const add = (who, where, body) => call(who.auth, 'POST', `/api${where}/notes`, body);
+  const read = async (who, where, query = '') => (await call(who.auth, 'GET', `/api${where}/notes${query}`)).body.rows;
+  const says = (rows) => rows.filter((x) => x.type === 'change').map((x) => x.text);
+  const inbox = async (who, query = '') => (await call(who.auth, 'GET', `/api/inbox${query}`)).body;
+  const role = async (...rights) => { const { body } = await call(A, 'POST', '/api/roles', { name: `test.${random().slice(0, 10)}`, rights }); madeRoles.push(body.id); return body.name; };
+  const writer = await newUser(await role('notes.write', 'orders.see', 'customers.see'));
+  const looker = await newUser(await role('orders.see', 'customers.see', 'items.see', 'invoices.see', 'pos.see'));
+  const packer = await newUser(await role('items.see', 'notes.write'));
+
+  // Each change is logged, with amounts only for those who may see them
+  const cust = (await call(A, 'POST', '/api/customers', { name: 'Notes test', creditlim: 500, taxrate: 5 })).body;
+  const c = `/customers/${cust.id}`;
+  ok('adding is logged', says(await read(admin, c)).join() === 'Added', await read(admin, c));
+  const { id, changedby, ...fields } = cust;
+  const moved = (await call(A, 'PUT', `/api${c}`, { ...fields, city: 'Fargo', taxrate: 6.5, creditlim: 900 })).body;
+  const log = says(await read(admin, c));
+  ok('changes are logged', log.length === 4 && ['City: blank -> Fargo', 'Tax rate: 5 -> 6.5', 'Credit limit: 500.00 -> 900.00'].every((x) => log.includes(x)), log);
+  ok('no hidden amount in the log', !JSON.stringify(await read(looker, c)).match(/Credit limit|900/) && says(await read(looker, c)).length === 3, await read(looker, c));
+  await call(A, 'PUT', `/api${c}`, { ...fields, changed: moved.changed, city: 'Fargo', taxrate: 6.5, creditlim: 900 });
+  await call(A, 'PUT', `/api${c}`, { ...fields, city: 'Old copy' });
+  ok('nothing changed, nothing logged', says(await read(admin, c)).length === 4, says(await read(admin, c)));
+
+  const line = (sku, qty, price) => ({ sku, qty, price });
+  const order = (await call(A, 'POST', '/api/orders', { custid: id, date: day, ref: 'API TEST', lines: [line('LAMP-DESK', 3, 45)] })).body;
+  const o = `/orders/${order.id}`;
+  const again = await call(A, 'PUT', `/api${o}`, { custid: id, date: day, ref: 'API TEST', changed: order.changed, lines: [line('LAMP-DESK', 2, 40), line('SCREW-BOX', 1, 9)] });
+  ok('order changed for the log', again.status === 200, again);
+  const olog = says(await read(admin, o));
+  ok('lines are logged', olog.length === 4 && ['LAMP-DESK quantity: 3 -> 2', 'LAMP-DESK price: 45.00 -> 40.00', 'SCREW-BOX quantity: 0 -> 1'].every((x) => olog.includes(x)), olog);
+  ok('no hidden price in the log', says(await read(looker, o)).length === 3 && !/price/i.test(says(await read(looker, o)).join()), await read(looker, o));
+  const short = await call(A, 'POST', `/api${o}/ship`, { date: day, lines: [{ qty: 99 }, { qty: 0 }] });
+  ok('a refused shipment isn\'t logged', short.status === 422 && says(await read(admin, o)).length === 4);
+  const ship = (await call(A, 'POST', `/api${o}/ship`, { date: day, lines: [{ qty: 1 }, { qty: 0 }] })).body;
+  const invoice = (await call(A, 'POST', `/api/shipments/${ship.id}/invoice`, { date: day })).body;
+  const events = says(await read(admin, o));
+  ok('shipment and invoice are logged', events.includes(`Shipment: ${ship.id}`) && events.includes(`Invoice: ${invoice.id}`), events);
+  ok('but not to those who may not see shipments', !says(await read(looker, o)).some((x) => x.startsWith('Shipment')) && says(await read(looker, o)).some((x) => x.startsWith('Invoice')));
+  await call(A, 'POST', `/api/invoices/${invoice.id}/payments`, { date: day, amount: 7, ref: 'API TEST' });
+  ok('payment is logged', says(await read(admin, `/invoices/${invoice.id}`)).join('; ').includes('Amount paid: 7.00'), await read(admin, `/invoices/${invoice.id}`));
+  ok('its amount is hidden', says(await read(looker, `/invoices/${invoice.id}`)).join('; ') === 'Payment: API TEST; Added', await read(looker, `/invoices/${invoice.id}`));
+  await call(A, 'POST', `/api${o}/cancel`);
+  ok('status is logged', says(await read(admin, o)).some((x) => /^Status: Open -> /.test(x)), says(await read(admin, o)));
+  await call(A, 'POST', `/api/invoices/${invoice.id}/payments`, { date: day, amount: Number((invoice.total - 7).toFixed(2)), ref: 'API TEST' });
+  ok('archived', (await call(A, 'POST', `/api${c}/archive`)).status === 200 && (await call(A, 'POST', `/api${c}/restore`)).status === 200);
+  ok('archiving is logged once', says(await read(admin, c)).slice(0, 2).join() === 'Brought back,Archived' && says(await read(admin, c)).length === 6, says(await read(admin, c)));
+
+  // Writing one
+  const words = 'First line\n  "second" \\ line\n\nZo\u00eb \u20ac5 \ud83d\ude80 <b>no</b>';
+  const wrote = await add(writer, o, { text: `  ${words.replace('\n', '\r\n')}  `, tell: [admin.username.toUpperCase(), admin.username] });
+  ok('note written', wrote.status === 201 && wrote.body.rows[0].text === words && wrote.body.rows[0].mine && wrote.body.rows[0].told === 'API test', wrote);
+  const note = wrote.body.rows[0];
+  ok('time is now', Math.abs(new Date(note.at) - Date.now()) < 300_000, note.at);
+  ok('others read it', (await read(looker, o, '?changes=N')).map((x) => [x.text, x.mine]).join() === [words, false].join());
+  ok('longest note', (await add(writer, o, { text: '\u20ac'.repeat(2000) })).body.rows?.[0].text.length === 2000);
+  ok('too long', (await add(writer, o, { text: 'x'.repeat(2001) })).body.field === 'text');
+  ok('blank note', (await add(writer, o, { text: ' \n ' })).body.field === 'text');
+  ok('no control characters', (await add(writer, o, { text: 'a\u0007b' })).status === 422);
+  ok('no such user', (await add(writer, o, { text: 'x', tell: ['nobody.here'] })).body.field === 'tell');
+  ok('can\'t tell who may not see it', /may not see/.test((await add(writer, o, { text: 'x', tell: [packer.username] })).body.message));
+  ok('only lookers can\'t write', (await add(looker, o, { text: 'x' })).status === 403);
+  ok('nor on what they can\'t see', (await add(packer, o, { text: 'x' })).status === 403 && (await call(packer.auth, 'GET', `/api${o}/notes`)).status === 403);
+  ok('no such record', (await add(admin, '/orders/99999999', { text: 'x' })).status >= 400 && (await call(A, 'GET', '/api/orders/99999999/notes')).status === 404);
+  ok('refused ones aren\'t there', (await read(admin, o, '?changes=N')).length === 2);
+  for (const [path, one] of [['vendors', vendor.id], ['items', lamp.id], ['accounts', 1000], ['shipments', ship.id], ['invoices', invoice.id]]) {
+    const got = await add(admin, `/${path}/${one}`, { text: 'API test note' });
+    ok(`note on ${path}`, got.status === 201 && got.body.rows[0].text === 'API test note', got);
+  }
+  for (const path of ['purchase-orders', 'receipts', 'bills', 'work-orders', 'entries']) {
+    const [one] = (await call(A, 'GET', `/api/${path}`)).body;
+    ok(`note on ${path}`, (await add(admin, `/${path}/${one.id}`, { text: 'API test note' })).status === 201);
+  }
+  const people = await call(writer.auth, 'GET', '/api/people?about=orders');
+  ok('who can be told', people.body.some((p) => p.username === looker.username) && !people.body.some((p) => p.username === packer.username), people);
+  ok('not about what they can\'t see', (await call(writer.auth, 'GET', '/api/people?about=items')).status === 403 && (await call(writer.auth, 'GET', '/api/people?about=x')).status === 422);
+
+  // Being told
+  const mine = await inbox(admin);
+  ok('told', mine.count === 1 && mine.rows[0].id === note.id && mine.rows[0].path === '/orders' && mine.rows[0].recid === order.id && mine.rows[0].title.includes('Notes test'), mine);
+  ok('others aren\'t', (await inbox(looker)).count === 0 && (await call(looker.auth, 'POST', '/api/inbox/seen', { id: note.id })).status === 200 && (await inbox(admin)).count === 1);
+  ok('seen', (await call(A, 'POST', '/api/inbox/seen', { id: note.id })).body.count === 0 && (await inbox(admin)).rows.length === 0 && (await inbox(admin, '?all=Y')).rows[0].seen === 'Y');
+  await add(admin, o, { text: 'one', tell: [writer.username] });
+  await add(admin, o, { text: 'two', tell: [writer.username, looker.username] });
+  ok('count for the bell', (await call(writer.auth, 'GET', '/api/inbox/count')).body.count === 2);
+  ok('all seen', (await call(writer.auth, 'POST', '/api/inbox/seen', {})).body.count === 0 && (await inbox(looker)).count === 1);
+
+  // Taking one back
+  const two = (await read(admin, o)).find((x) => x.text === 'two');
+  ok('not someone else\'s', (await call(writer.auth, 'DELETE', `/api/notes/${two.id}`)).status === 422);
+  ok('removed', (await call(A, 'DELETE', `/api/notes/${two.id}`)).status === 200 && !(await read(admin, o)).some((x) => x.text === 'two') && (await inbox(looker)).count === 0);
+  ok('an administrator can', (await call(A, 'DELETE', `/api/notes/${note.id}`)).status === 200);
+
+  // AI tools
+  const { token } = (await call(A, 'POST', '/api/tokens', { name: 'notes' })).body;
+  const tool = async (name, args) => { const { result } = (await call({ Authorization: `Bearer ${token}` }, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body; const { text } = result.content[0]; return result.isError ? { error: text } : JSON.parse(text); };
+  const byTool = await tool('add_note', { what: 'order', id: order.id, text: 'From a tool', tell: [writer.username] });
+  ok('add_note', byTool.text === 'From a tool' && (await inbox(writer)).count === 1, byTool);
+  const read2 = await tool('notes', { what: 'order', id: order.id, only_notes: true });
+  ok('notes', read2.rows?.[0].text === 'From a tool' && read2.rows.every((x) => x.type === 'note'), read2);
+  ok('notes with changes', (await tool('notes', { what: 'order', id: order.id })).rows.some((x) => x.type === 'change'));
+  ok('people', (await tool('people', { about: 'purchase_order' })).rows?.some((p) => p.username === looker.username), await tool('people', { about: 'purchase_order' }));
+  ok('notes_for_me', (await tool('notes_for_me', { all: true })).count === 0);
+  ok('add_note refused', /nobody.here/.test((await tool('add_note', { what: 'order', id: order.id, text: 'x', tell: ['nobody.here'] })).error) && /what must be/.test((await tool('notes', { what: 'user', id: 1 })).error));
+  await call(A, 'POST', `/api${c}/archive`);
+
+  // The other company has its own
+  const [second] = await db.query("SELECT ID, LIBRARY FROM KLCOMP WHERE ISMAIN = 'N' AND ACTIVE = 'Y' ORDER BY ID");
+  if (second) {
+    const here = (await call(A, 'GET', '/api/session')).body.company.id;
+    await call(A, 'PUT', '/api/session', { company: Number(second.id) });
+    ok('note there', (await add(admin, '/accounts/1000', { text: 'There', tell: [admin.username] })).status === 201);
+    await call(A, 'PUT', '/api/session', { company: here });
+    const bell = (await call(A, 'GET', '/api/inbox/count')).body;
+    ok('told of it from here', bell.count === 0 && bell.others.length === 1 && bell.others[0].id === Number(second.id) && bell.others[0].count === 1, bell);
+    ok('it stays there', !(await read(admin, '/accounts/1000')).some((x) => x.text === 'There'));
+  }
 }
 
 // Settings are changed and then put back
@@ -762,6 +888,7 @@ async function tests() {
   await access(admin, day, vendor, lamp);
   await settings(admin);
   await mcp(admin, viewer, token2, day, vendor, lamp);
+  await notes(admin, day, vendor, lamp);
   await companies(admin, day);
   await looks();
   const [sums] = await db.query(`SELECT (SELECT SUM(AMOUNT) FROM KLLINE) AS ALL_LINES,
