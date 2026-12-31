@@ -156,17 +156,17 @@ tr.chosen td { background: var(--hover); }
 .nothing { text-align: center; padding: 4rem 1rem; color: var(--soft); }
 
 /* One record */
-.statusbar { display: flex; align-items: center; justify-content: space-between; gap: .6rem 1rem; flex-wrap: wrap; margin: 0 auto .8rem; max-width: 1140px; min-height: 36px; }
+.statusbar { display: flex; align-items: center; justify-content: space-between; gap: .6rem 1rem; flex-wrap: wrap; margin: 0 0 .8rem; max-width: 1140px; min-height: 36px; }
 .stages { display: flex; list-style: none; margin: 0 0 0 auto; padding: 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--card); }
 .stages li { padding: .38rem 1rem .38rem 1.5rem; color: var(--soft); font-weight: 550; font-size: .92rem; position: relative; }
 .stages li:first-child { padding-left: 1rem; }
 .stages li + li::before { content: ''; position: absolute; left: -.55rem; top: 50%; width: 1.35rem; height: 1.35rem; margin-top: -.68rem; border: 1px solid var(--line); border-width: 1px 1px 0 0; transform: rotate(45deg); background: var(--card); z-index: 1; }
 .stages li:has(+ li)[aria-current] + li::before { background: var(--accent); border-color: var(--accent); }
 .stages li[aria-current] { background: var(--accent); color: var(--accent-text); }
-.sheet { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1.4rem 1.8rem 1.6rem; max-width: 1140px; margin: 0 auto; overflow: clip; }
-main > .note { max-width: 1140px; margin-inline: auto; }
+.sheet { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1.4rem 1.8rem 1.6rem; max-width: 1140px; overflow: clip; }
+main > .note { max-width: 1140px; }
 .home > .note { margin-top: 1rem; }
-.foot { max-width: 1140px; margin: .7rem auto; font-size: .88rem; }
+.foot { max-width: 1140px; margin: .7rem 0; font-size: .88rem; }
 .stats { display: flex; justify-content: flex-end; flex-wrap: wrap; margin: -1.4rem -1.8rem 1.2rem; border-bottom: 1px solid var(--line); }
 .stat { border-left: 1px solid var(--line); padding: .55rem 1.1rem; font-size: .86rem; color: var(--soft); min-width: 7rem; }
 .stat b { display: block; font-size: 1.08rem; color: var(--text); font-variant-numeric: tabular-nums; }

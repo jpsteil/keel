@@ -141,6 +141,11 @@ function archivable(path, what, kind, right, get, hide = {}) {
 // ---- Signing in -------------------------------------------------
 
 const DEFAULTS = 'NAME, INVDAYS, TAXRATE, TERMS';
+// Searches they saved in this company. The main library has them all
+const searchesOf = async (user) => (await db.within(db.LIBRARY, () => read(
+  'SELECT ID, LISTNAME AS LIST, NAME, QUERY, ATOPEN FROM KLFAV WHERE USERID = ? AND COMPID = ? ORDER BY LISTNAME, UPPER(NAME)', [user.id, user.company.id])))
+  .map(({ atopen, ...one }) => ({ ...one, main: atopen === 'Y' }));
+
 const person = async (user) => ({
   id: user.id, username: user.username, name: user.name, roles: user.roles, rights: [...user.rights],
   company: {
@@ -148,7 +153,7 @@ const person = async (user) => ({
     id: user.company.id, main: user.company.main,
   },
   // A token is for one company only
-  ...(user.kind === 'S' && { companies: await auth.companiesOf(user.id) }),
+  ...(user.kind === 'S' && { companies: await auth.companiesOf(user.id), searches: await searchesOf(user) }),
 });
 
 route('POST', '/session', 'Sign in on the web page', {
@@ -836,6 +841,28 @@ for (const [name, { needs, hide = {}, ...one }] of Object.entries(LISTS)) {
   route('GET', `/lists/${name}`, `Search, sort and group ${name.replace('-', ' ')}, a page at a time`, { needs, hide, query: QUERY, longest: 4000 },
     ({ query, gone }) => listing(read, one, query, gone));
 }
+
+// Like signing in, this is only about the web page, so RPG has no part in it
+route('POST', '/searches', 'Save a search of a list, for yourself in this company. One with the same name is replaced', {
+  needs: ANYONE, browser: true, made: true, body: {
+    list: text(20, { required: true, of: Object.keys(LISTS) }), name: text(40, { required: true }), query: text(2000, { about: 'As in the address of the web page' }),
+    main: text(1, { of: ['Y', 'N'], default: 'N', about: 'Y to use it when the list opens' }),
+  },
+}, async ({ user, body }) => {
+  await db.within(db.LIBRARY, async () => {
+    const which = [user.id, user.company.id, body.list];
+    const mine = await read('SELECT NAME FROM KLFAV WHERE USERID = ? AND COMPID = ? AND LISTNAME = ?', which);
+    if (mine.length >= 50 && !mine.some((one) => one.name === body.name)) throw new Problem(422, 'You have 50 already. Remove one first.', 'name');
+    if (body.main === 'Y') await db.change("UPDATE KLFAV SET ATOPEN = 'N' WHERE USERID = ? AND COMPID = ? AND LISTNAME = ?", which);
+    await db.change('DELETE FROM KLFAV WHERE USERID = ? AND COMPID = ? AND LISTNAME = ? AND NAME = ?', [...which, body.name]);
+    await db.change('INSERT INTO KLFAV (USERID, COMPID, LISTNAME, NAME, QUERY, ATOPEN) VALUES (?, ?, ?, ?, ?, ?)', [...which, body.name, body.query, body.main]);
+  });
+  return searchesOf(user);
+});
+route('DELETE', '/searches/:id', 'Remove a search you saved', { needs: ANYONE, browser: true }, async ({ user, params }) => {
+  await db.within(db.LIBRARY, () => db.change('DELETE FROM KLFAV WHERE ID = ? AND USERID = ? AND COMPID = ?', [+params.id, user.id, user.company.id]));
+  return searchesOf(user);
+});
 
 // ---- What there is, as OpenAPI ----------------------------------
 

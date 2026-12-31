@@ -70,6 +70,7 @@ async function main() {
     for (const { id } of made) {
       for (const library of libraries) await db.within(library, () => db.change('DELETE FROM KLUSERRL WHERE USERID = ?', [id]));
       await db.change('DELETE FROM KLSESS WHERE USERID = ?', [id]);
+      await db.change('DELETE FROM KLFAV WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLWEBPW WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLUSER WHERE ID = ? AND CHANGEDBY = ?', [id, 'api test']);
     }
@@ -473,6 +474,27 @@ async function companies(admin, day) {
     ok('nor without the right there', (await call(maker.auth, 'POST', '/api/tokens', { name: 'no', company: there })).status === 403);
     const far = await call(admin.auth, 'POST', '/api/tokens', { name: 'far', company: there });
     ok('token for another company', far.status === 201 && (await names(bearer(far.body.token))) === 1 && (await session(admin)).company.id === here, far.status);
+
+    // Saved searches are for one person, in one company
+    const keepIt = (who, body) => call(who, 'POST', '/api/searches', { list: 'orders', name: 'Mine', query: 'f=open', ...body });
+    const saved = async (who) => (await call(who, 'GET', '/api/session')).body.searches.map((x) => `${x.list} ${x.name} ${x.query} ${x.main}`).join('; ');
+    ok('none saved yet', (await saved(admin.auth)) === '');
+    ok('search saved', (await keepIt(admin.auth, { main: 'Y' })).status === 201 && (await saved(admin.auth)) === 'orders Mine f=open true', await saved(admin.auth));
+    await keepIt(admin.auth, { query: "custname=Zo\u00eb's&g=date:month" });
+    ok('saved again under its name', (await saved(admin.auth)) === "orders Mine custname=Zo\u00eb's&g=date:month false", await saved(admin.auth));
+    await keepIt(admin.auth, { main: 'Y' });
+    const two = await keepIt(admin.auth, { name: 'Other', main: 'Y' });
+    ok('one opens by itself', two.body.filter((x) => x.main).map((x) => x.name).join() === 'Other', two.body);
+    ok('others don\'t see them', (await saved(outsider.auth)) === '');
+    await call(outsider.auth, 'DELETE', `/api/searches/${two.body[0].id}`);
+    ok('nor remove them', (await call(admin.auth, 'GET', '/api/session')).body.searches.length === 2);
+    await call(admin.auth, 'PUT', '/api/session', { company: there });
+    ok('none in the other company', (await saved(admin.auth)) === '');
+    ok('saved there', (await keepIt(admin.auth, { name: 'There' })).body.length === 1);
+    await call(admin.auth, 'PUT', '/api/session', { company: here });
+    ok('removed', (await call(admin.auth, 'DELETE', `/api/searches/${two.body[0].id}`)).body.length === 1);
+    ok('no such list', (await keepIt(admin.auth, { list: 'nope' })).status === 422 && (await keepIt(admin.auth, { name: '' })).status === 422);
+    ok('not with a token', (await keepIt(bearer(thereToken))).status === 403);
 
     // Many at once, in both
     const mixed = await Promise.all(Array.from({ length: 24 }, (_, i) => call(i % 2 ? both.auth : admin.auth, 'GET', '/api/settings').then((r) => r.body.library === (i % 2 ? lib : db.LIBRARY))));

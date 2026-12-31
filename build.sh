@@ -96,6 +96,7 @@ tables klcust   KLCUST
 if [ "$lib" = "$main" ]; then tables kluser KLUSER; else procedures klshare; fi
 tables klacct   KLLINE
 [ "$lib" = "$main" ] && tables klweb KLSESS
+[ "$lib" = "$main" ] && tables klfav KLFAV
 tables klitem   KLMOVE
 tables klorder  KLSHIPLN
 tables klinv    KLPAY

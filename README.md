@@ -72,7 +72,7 @@ Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts
 
 The page opens on its apps: Sales, Purchasing, Inventory, Manufacturing, Accounting and Settings. Each has its menus along the top. All lists work the same way, and so do all forms:
 
-- Type in the search box to search one field. The right arrow on a customer or vendor shows the ones that match. The arrow at its end has filters, groups inside groups, custom filters, and searches to save, one of which can open by itself. Saved searches stay in that browser. Searches are done by Db2 over everything, and are in the page's address, so they can be bookmarked.
+- Type in the search box to search one field. The right arrow on a customer or vendor shows the ones that match. The arrow at its end has filters, groups inside groups, custom filters, and searches to save, one of which can open by itself. Saved searches are yours alone, in the company where you saved them. Searches are done by Db2 over everything, and are in the page's address, so they can be bookmarked.
 - Click a heading to sort. Tick rows to archive or export them.
 - A form has its actions and status at the top, buttons for what goes with it, and tabs. Change it in place: Save and Discard come up when something is changed.
 

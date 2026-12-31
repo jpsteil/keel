@@ -2,7 +2,7 @@
 // and saved searches, all of which can be used together. The API does the
 // searching, so it is over everything, not only what is on the screen.
 
-import { me, page, h, icon, dropdown, tag, get, post, can, FORMATS, isHidden, dialog, ApiError } from './ui.js';
+import { me, page, h, icon, dropdown, tag, get, post, call, can, FORMATS, isHidden, dialog, ApiError } from './ui.js';
 import { VIEWS } from './views.js';
 import { show, say, act, link, stay, setWalk, oops } from './shell.js';
 
@@ -158,14 +158,8 @@ class Search {
     return [null, x.rules.map(([name, how, value]) => `${this.fields[name].label} ${HOW[this.fields[name].type][how]} ${this.valueName(name, value)}`), x.any ? 'or' : 'and'];
   }
 
-  // Saved searches, kept in this browser for this person
-  get store() { return `keel.searches.${me.username}.${this.name}`; }
-
-  favourites() {
-    try { return JSON.parse(localStorage.getItem(this.store)) || []; } catch { return []; }
-  }
-
-  keep(list) { localStorage.setItem(this.store, JSON.stringify(list)); }
+  // Saved searches. They came with who is signed in
+  favourites() { return me.searches.filter((one) => one.list === this.name); }
 }
 
 // ---- The search box ---------------------------------------------
@@ -265,10 +259,11 @@ function searchBox(search, changed) {
     const saved = search.favourites();
     const name = h('input', { type: 'text', maxlength: 40, 'aria-label': 'Name of this search', placeholder: 'Name of this search', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } } });
     const main = h('input', { type: 'checkbox' });
-    const save = () => {
+    const save = async () => {
       const called = name.value.trim();
       if (!called) { name.focus(); return; }
-      search.keep([...saved.filter((one) => one.name !== called).map((one) => ({ ...one, main: one.main && !main.checked })), { name: called, query: search.write().replace(/^all=1$/, ''), main: main.checked }]);
+      const body = { list: search.name, name: called, query: search.write().replace(/^all=1$/, ''), main: main.checked ? 'Y' : 'N' };
+      try { me.searches = await post('/searches', body); } catch (error) { oops(error); return; }
       opened.delete('save');
       update();
     };
@@ -284,7 +279,10 @@ function searchBox(search, changed) {
       h('div', {}, h('h3', {}, icon('star'), 'Favourites'),
         saved.map((one) => h('div', { class: 'saved' },
           h('button', { type: 'button', onclick: () => { search.read(one.query); close(); update(); } }, one.name, one.main && h('small', {}, 'Default')),
-          h('button', { type: 'button', class: 'plain', 'aria-label': `Remove ${one.name}`, title: 'Remove', onclick: () => { search.keep(saved.filter((x) => x !== one)); update(); } }, icon('close')))),
+          h('button', { type: 'button', class: 'plain', 'aria-label': `Remove ${one.name}`, title: 'Remove', onclick: async () => {
+            try { me.searches = await call('DELETE', `/searches/${one.id}`); } catch (error) { oops(error); return; }
+            update();
+          } }, icon('close')))),
         more('save', 'Save this search', h('div', { class: 'keep' }, name, h('label', {}, main, 'Use it when the list opens'), h('button', { type: 'button', class: 'main', onclick: save }, 'Save')))));
   }, { name: 'Filters, groups and favourites', cls: 'finder', wide: true });
 
