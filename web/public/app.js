@@ -68,7 +68,7 @@ const SEES = {
   customers: 'customers.see', orders: 'orders.see', shipments: 'shipments.see', invoices: 'invoices.see', receivables: 'invoices.see money.credit',
   vendors: 'vendors.see', 'purchase-orders': 'pos.see', receipts: 'receipts.see', bills: 'bills.see', payables: 'bills.see money.cost',
   items: 'items.see', 'work-orders': 'work.see', accounts: 'accounts.see', entries: 'entries.see', balances: 'accounts.see money.books',
-  users: 'admin', roles: 'admin', settings: 'settings.see',
+  users: 'admin', roles: 'admin', 'all-tokens': 'admin', settings: 'settings.see',
 };
 const mayOpen = (to) => !to.startsWith('#/') || can(SEES[to.split(/[/?]/)[1]]);
 
@@ -336,7 +336,7 @@ const MENU = [
   ['Purchasing', [['vendors', 'Vendors'], ['purchase-orders', 'Purchase orders'], ['receipts', 'Receipts'], ['bills', 'Bills'], ['payables', 'What we owe']]],
   ['Stock', [['items', 'Items'], ['work-orders', 'Work orders']]],
   ['Accounting', [['accounts', 'Accounts'], ['entries', 'Journal entries'], ['balances', 'Trial balance']]],
-  ['Keel', [['users', 'Users'], ['roles', 'Roles'], ['settings', 'Company settings']]],
+  ['Keel', [['users', 'Users'], ['roles', 'Roles'], ['settings', 'Company settings'], ['all-tokens', 'Tokens']]],
 ];
 
 function show(title, buttons, ...content) {
@@ -906,6 +906,16 @@ pages.account = async () => {
       onclick: async () => { try { await call('DELETE', `/tokens/${t.id}`); say(`The token for ${t.name} no longer works.`); render(); } catch (error) { oops(error); } },
     }, 'Take back')]], { empty: 'You have none.' }),
     h('p', { class: 'muted' }, 'What programs can do is described at ', h('a', { href: '/api/openapi.json' }, '/api/openapi.json'), `. AI tools connect to ${location.origin}/mcp, with a token.`));
+};
+
+// Everyone's tokens
+pages['all-tokens'] = async () => {
+  const tokens = await get('/tokens/all');
+  show('Tokens for programs', null,
+    h('p', { class: 'muted' }, `Who has let a program or AI tool into ${me.company.main ? 'Keel' : 'this company'}. Each can do what its user can. People make their own: click your name to make one.`),
+    table(tokens, [['User', 'username'], ['For', 'name', 'wide'], ['Company', 'company', 'wide'], ['Made', 'created'], ['Works until', 'expires'],
+      ['', (t) => act('Take back', () => ask(`Take back ${t.username}'s token?`, `${t.name}: it stops working at once, and can't be brought back.`, 'Take it back', `/tokens/${t.id}/end`,
+        () => { say(`${t.username}'s token for ${t.name} no longer works.`); render(); }))]], { empty: 'Nobody has a token.' }));
 };
 
 // ---- Signing in and out -----------------------------------------

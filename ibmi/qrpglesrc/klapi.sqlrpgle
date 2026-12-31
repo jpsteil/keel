@@ -128,6 +128,8 @@ dcl-proc doIt;
       return userSave();
     when action = 'role.save';
       return roleSave();
+    when action = 'token.end';
+      return token_end(req.id);
     when action = 'set.save';
       return setSave();
     when action = 'arch.set';

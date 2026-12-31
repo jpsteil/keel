@@ -1,0 +1,54 @@
+     A* Keel: everyone's tokens.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R TKSFL                     SFL
+     A            SID            9S 0H
+     A            SERR           1A  H
+     A            SOPT           1A  B  7  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SUSER         14A  O  7  7
+     A            SNAME         23A  O  7 23
+     A            SCOMP         18A  O  7 48
+     A            SUNTIL        10A  O  7 68
+     A          R TKCTL                     SFLCTL(TKSFL)
+     A                                      SFLSIZ(0015)
+     A                                      SFLPAG(0014)
+     A                                      OVERLAY
+     A                                      CF10(10)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLTOKR'
+     A                                  1 25'Keel - Tokens for programs'
+     A                                      COLOR(WHT)
+     A                                  3  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  4  5'4=Take back'
+     A                                      COLOR(BLU)
+     A                                  6  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  6  7'User'
+     A                                      COLOR(WHT)
+     A                                  6 23'What it is for'
+     A                                      COLOR(WHT)
+     A                                  6 48'Company'
+     A                                      COLOR(WHT)
+     A                                  6 68'Works until'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit'
+     A                                      COLOR(BLU)
+     A  34                             22 13'F10=Take back'
+     A                                      COLOR(BLU)
+     A                                 22 29'F12=Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

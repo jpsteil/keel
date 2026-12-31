@@ -139,3 +139,28 @@ dcl-pr role_rights likeds(result_t);
   rights likeds(right_t) dim(100);
   count  int(10);
 end-pr;
+
+// Everyone's tokens for programs and AI tools, those that still work.
+// Only administrators may.  In the main company they are every company's,
+// and in another one, only those for that company
+dcl-ds token_t qualified template;
+  id       int(10);
+  username varchar(30);
+  name     varchar(40);       // what it is for
+  company  varchar(40);
+  made     date;
+  expires  date;
+end-ds;
+
+dcl-pr token_listOpen likeds(result_t) end-pr;
+
+dcl-pr token_listNext ind;
+  token likeds(token_t);
+end-pr;
+
+dcl-pr token_listClose end-pr;
+
+// Take one back.  It stops working at once, for good
+dcl-pr token_end likeds(result_t);
+  id int(10) value;
+end-pr;

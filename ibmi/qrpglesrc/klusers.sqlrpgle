@@ -20,6 +20,7 @@ dcl-ds rec likeds(user_t);
 dcl-ds rol likeds(role_t);
 dcl-ds rgt likeds(right_t);
 dcl-ds cmp likeds(company_t);
+dcl-ds tok likeds(token_t);
 
 exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -800,6 +801,89 @@ dcl-proc user_webCode export;
 
   code = %subst(plain: 1: 4) + '-' + %subst(plain: 5: 4) + '-'
        + %subst(plain: 9: 4);
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc token_listOpen export;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s library varchar(10);
+  dcl-s all     char(1) inz('N');
+
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+  library = %trimr(pgm.library);
+  if isMain();
+    all = 'Y';
+  endif;
+  exec sql declare toklist cursor for
+    select s.id, u.username, s.name,
+           coalesce(nullif(c.name, ''),
+                    case c.ismain when 'Y' then 'Main company'
+                                  else c.library end),
+           date(s.created), date(s.expires)
+      from klsess s
+      join kluser u on u.id = s.userid
+      join klcomp c on c.id = s.compid
+                    or (s.compid is null and c.ismain = 'Y')
+     where s.kind = 'T' and s.expires > current timestamp
+       and (:all = 'Y' or c.library = :library)
+     order by u.username, s.id
+     for read only;
+  exec sql close toklist;
+  exec sql open toklist;
+  if sqlcode < 0;
+    return sqlProblem('list the tokens');
+  endif;
+  return fine();
+end-proc;
+
+dcl-proc token_listNext export;
+  dcl-pi *n ind;
+    token likeds(token_t);
+  end-pi;
+
+  exec sql fetch toklist into :tok;
+  if sqlcode < 0 or sqlcode = 100;
+    return *off;
+  endif;
+  token = tok;
+  return *on;
+end-proc;
+
+dcl-proc token_listClose export;
+  exec sql close toklist;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc token_end export;
+  dcl-pi *n likeds(result_t);
+    id int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s library varchar(10);
+  dcl-s all     char(1) inz('N');
+
+  result = user_may('admin');
+  if not result.ok;
+    return result;
+  endif;
+  library = %trimr(pgm.library);
+  if isMain();
+    all = 'Y';
+  endif;
+  exec sql delete from klsess s
+            where s.id = :id and s.kind = 'T'
+              and (:all = 'Y' or s.compid in (
+                    select c.id from klcomp c where c.library = :library));
+  if sqlcode < 0;
+    return sqlProblem('take back the token');
+  elseif sqlcode = 100;
+    return problem('': 'That token isn''t there any more.');
+  endif;
   return fine();
 end-proc;
 

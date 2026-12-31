@@ -25,8 +25,8 @@ dcl-ds ind len(99) qualified;
   change    ind pos(9);
   cancel    ind pos(12);
   badChoice ind pos(40);
-  may       ind pos(51) dim(18);      // choices 1 to 15, then 20 to 22
-  others    ind pos(69);              // there are other companies to go to
+  may       ind pos(51) dim(19);      // choices 1 to 15, then 20 to 23
+  others    ind pos(70);              // there are other companies to go to
 end-ds;
 
 dcl-ds result  likeds(result_t);
@@ -55,6 +55,7 @@ dcl-pr weOwe     extpgm('KLOWER') end-pr;
 dcl-pr users     extpgm('KLUSERR') end-pr;
 dcl-pr roles     extpgm('KLROLER') end-pr;
 dcl-pr settings  extpgm('KLSETR') end-pr;
+dcl-pr tokens    extpgm('KLTOKR') end-pr;
 
 // The very first person to open Keel is its administrator
 result = user_first();
@@ -85,6 +86,7 @@ dow *on;
   ind.may(16) = user_can('admin');
   ind.may(17) = ind.may(16);
   ind.may(18) = user_can('settings.see');
+  ind.may(19) = ind.may(16);
   MUSER = user_current();
   evalr MUSER = %trimr(MUSER);
   MCOMP = '';
@@ -127,7 +129,7 @@ dow *on;
   place = 0;
   if number >= 1 and number <= 15;
     place = number;
-  elseif number >= 20 and number <= 22;
+  elseif number >= 20 and number <= 23;
     place = number - 4;
   endif;
   result = user_may('');
@@ -177,8 +179,10 @@ dow *on;
       users();
     when number = 21;
       roles();
-    other;
+    when number = 22;
       settings();
+    other;
+      tokens();
   endsl;
 enddo;
 

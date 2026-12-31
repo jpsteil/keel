@@ -76,6 +76,8 @@ The API is described at http://127.0.0.1:8410/api/openapi.json. A program signs 
 
     curl -H "Authorization: Bearer $KEEL_TOKEN" http://127.0.0.1:8410/api/customers
 
+Administrators can see who has a token, and take one back, on the web page and on a 5250 screen (KLTOKR). In the main company they see every company's tokens, and in another one only those for that company. Tokens are made on the web page only.
+
 ## MCP, for AI tools
 
 The same server answers at http://127.0.0.1:8410/mcp, through the same tunnel. Make a token on the web page (click your name), then for Claude Code:

@@ -235,7 +235,7 @@ async function access(admin, day, vendor, lamp) {
     ...Object.fromEntries(names.map((name) => [name, 'x'])), id: 1, party: 1, descr: 'customers', kind: 'A', type: 'A', active: 'Y', acctno: 1000, date: day,
     creditlim: 1, taxrate: 1, terms: 1, invdays: 1, price: 1, reorder: 1, qty: 1, amount: 1, unitcost: 1, freight: 1, changed: '2026-01-01-00.00.00.000000', lines: [],
   });
-  for (const action of ['cust.save', 'vend.save', 'item.save', 'acct.add', 'acct.save', 'user.save', 'role.save', 'set.save', 'arch.set', 'inv.credit', 'user.code', 'item.stock', 'bom.save',
+  for (const action of ['cust.save', 'vend.save', 'item.save', 'acct.add', 'acct.save', 'user.save', 'role.save', 'set.save', 'arch.set', 'inv.credit', 'user.code', 'token.end', 'item.stock', 'bom.save',
     'entry.post', 'entry.reverse', 'order.save', 'order.cancel', 'order.release', 'ship.post', 'inv.post', 'inv.pay', 'po.save', 'po.cancel', 'rcpt.post', 'bill.post', 'bill.pay', 'work.add', 'work.issue', 'work.finish', 'work.cancel']) {
     const [got] = await db.query('CALL KLAPI(?, ?, ?)', [nobody.id, action, full]);
     ok(`no roles, RPG ${action}`, got.ok === 'N' && /roles don't let you/.test(got.message), got);
@@ -390,6 +390,23 @@ async function companies(admin, day) {
     ok('tokens say which', (await call(both.auth, 'GET', '/api/tokens')).body.map((t) => t.company).filter((name, i, all) => all.indexOf(name) === i).length === 2);
     const overview = await call(bearer(thereToken), 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'overview', arguments: {} } });
     ok('AI tool is there', JSON.parse(overview.body.result.content[0].text).you.company.id === there, overview);
+
+    // Administrators see everyone's tokens, but there only the ones for there
+    const all = async (auth) => (await call(auth, 'GET', '/api/tokens/all')).body;
+    const mine = async (auth) => (await all(auth)).filter((t) => t.username === both.username).map((t) => t.name).sort().join();
+    ok('all tokens here', (await mine(admin.auth)) === 'here,there', await all(admin.auth));
+    ok('only its own there', (await mine(both.auth)) === 'there');
+    ok('no secrets in the list', (await all(admin.auth)).every((t) => Object.keys(t).sort().join() === 'company,created,expires,id,name,username'));
+    const idOf = async (name) => (await all(admin.auth)).find((t) => t.username === both.username && t.name === name).id;
+    const theirs = await idOf('here');
+    ok('another company\'s isn\'t taken back', (await call(both.auth, 'POST', `/api/tokens/${theirs}/end`)).status === 422 && (await names(bearer(hereToken))) === 0);
+    ok('a token can\'t list them', (await call(bearer(thereToken), 'GET', '/api/tokens/all')).status === 403);
+    const spare = (await call(both.auth, 'POST', '/api/tokens', { name: 'spare' })).body.token;
+    ok('taken back there', (await call(both.auth, 'POST', `/api/tokens/${await idOf('spare')}/end`)).status === 200 && (await call(bearer(spare), 'GET', '/api/session')).status === 401);
+    ok('taken back from here', (await call(admin.auth, 'POST', `/api/tokens/${theirs}/end`)).status === 200 && (await call(bearer(hereToken), 'GET', '/api/session')).status === 401);
+    ok('not twice', (await call(admin.auth, 'POST', `/api/tokens/${theirs}/end`)).status === 422);
+    const [{ id: signedIn }] = await db.query("SELECT ID FROM KLSESS WHERE USERID = ? AND KIND = 'S' ORDER BY ID DESC", [both.id]);
+    ok('a sign-in isn\'t a token', (await call(admin.auth, 'POST', `/api/tokens/${Number(signedIn)}/end`)).status === 422);
 
     // Many at once, in both
     const mixed = await Promise.all(Array.from({ length: 24 }, (_, i) => call(i % 2 ? both.auth : admin.auth, 'GET', '/api/settings').then((r) => r.body.library === (i % 2 ? lib : db.LIBRARY))));

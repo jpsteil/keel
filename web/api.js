@@ -188,6 +188,21 @@ route('DELETE', '/tokens/:id', 'Take back a token', { needs: ANYONE, browser: tr
   return {};
 });
 
+// Everyone's, for an administrator: in the main company every company's, and
+// in another one only those for that company. KLUSERS has the same rule
+route('GET', '/tokens/all', 'Everyone\'s tokens that still work', { needs: 'admin', browser: true }, async ({ user }) => read(
+  `SELECT S.ID, U.USERNAME, S.NAME, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS COMPANY,
+          CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
+     FROM KLSESS S JOIN KLUSER U ON U.ID = S.USERID
+     JOIN KLCOMP C ON C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y')
+    WHERE S.KIND = 'T' AND S.EXPIRES > CURRENT TIMESTAMP ${user.company.main ? '' : `AND C.ID = ${Number(user.company.id)}`}
+    ORDER BY U.USERNAME, S.ID`));
+
+route('POST', '/tokens/:id/end', 'Take back anyone\'s token. It stops working at once', { needs: 'admin', browser: true }, async ({ user, params }) => {
+  await change(user, 'token.end', { id: +params.id });
+  return {};
+});
+
 // ---- At a glance ------------------------------------------------
 
 // Each is there only for those who may see what it counts
