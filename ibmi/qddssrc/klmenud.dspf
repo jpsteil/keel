@@ -21,6 +21,11 @@
      A  51                             15  6'8. Invoices'
      A  51                             16  6'9. Work orders'
      A  51                             17  5'10. Who owes what'
+     A  51                             12 42'11. Vendors'
+     A  51                             13 42'12. Purchase orders'
+     A  51                             14 42'13. Receipts'
+     A  51                             15 42'14. Bills'
+     A  51                             16 42'15. What we owe'
      A  52                             19  5'20. Keel users'
      A                                 21  3'Selection . .'
      A            CHOICE         2A  B 21 18DSPATR(UL)

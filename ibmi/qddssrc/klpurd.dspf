@@ -1,0 +1,164 @@
+     A* Keel: purchase orders.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R ORSFL                     SFL
+     A            SERR           1A  H
+     A            SOPT           1A  B  8  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SID            6Y 0O  8  6EDTCDE(Z)
+     A            SDATE         10A  O  8 14
+     A            SVEND         30A  O  8 26
+     A            STOTAL        11Y 2O  8 57EDTCDE(1)
+     A            SSTAT          9A  O  8 72
+     A          R ORCTL                     SFLCTL(ORSFL)
+     A                                      SFLSIZ(0014)
+     A                                      SFLPAG(0013)
+     A                                      OVERLAY
+     A                                      CA06(06)
+     A                                      CA07(07)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLPURR'
+     A            CTITLE        28A  O  1 29COLOR(WHT)
+     A                                  3  3'Search by vendor  . .'
+     A            CSEARCH       30A  B  3 25DSPATR(UL)
+     A                                  4  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  5  5'2=Change  4=Cancel  5=Display  7=R-
+     A                                      eceive'
+     A                                      COLOR(BLU)
+     A                                  7  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  7  7'Order'
+     A                                      COLOR(WHT)
+     A                                  7 14'Date'
+     A                                      COLOR(WHT)
+     A                                  7 26'Vendor'
+     A                                      COLOR(WHT)
+     A                                  7 66'Total'
+     A                                      COLOR(WHT)
+     A                                  7 72'Status'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F6=Add   F7=Open orders -
+     A                                      or all   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  One order and its lines
+     A          R LNSFL                     SFL
+     A            LWAS          20A  H
+     A            LWASPR         9S 4H
+     A            LSKU          20A  B 10  3
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  41                                  DSPATR(RI)
+     A  45                                  DSPATR(PC)
+     A            LNAME         24A  O 10 25
+     A            LQTY           9Y 3B 10 51EDTCDE(4)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  42                                  DSPATR(RI)
+     A  44                                  DSPATR(PC)
+     A            LCOST          9Y 4B 10 65EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A          R LNCTL                     SFLCTL(LNSFL)
+     A                                      SFLSIZ(0009)
+     A                                      SFLPAG(0008)
+     A                                      OVERLAY
+     A N50                                  CF04(04)
+     A  52                                  CF10(10)
+     A                                      SFLCSRRRN(&LCSRRRN)
+     A  34                                  SFLDSP
+     A N35                                  SFLDSPCTL
+     A  35                                  SFLCLR
+     A  36                                  SFLEND(*MORE)
+     A            LTOPREC        4S 0H      SFLRCDNBR
+     A            LCSRRRN        5S 0H
+     A                                  1  3'KLPURR'
+     A            PTITLE        30A  O  1 28COLOR(WHT)
+     A                                  3  3'Vendor  . . .'
+     A            PVEND          6Y 0B  3 18EDTCDE(4)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  70                                  DSPATR(RI PC)
+     A            PVENDNM       40A  O  3 27
+     A                                  4  3'Date  . . . .'
+     A            PDATE         10A  B  4 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  71                                  DSPATR(RI PC)
+     A N50                              4 30'YYYY-MM-DD'
+     A                                  5  3'Their number.'
+     A            PPO           20A  B  5 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A            PINFO         76A  O  7  3
+     A                                  9  3'Item'
+     A                                      COLOR(WHT)
+     A                                  9 25'Name'
+     A                                      COLOR(WHT)
+     A                                  9 53'Quantity'
+     A                                      COLOR(WHT)
+     A                                  9 71'Cost'
+     A                                      COLOR(WHT)
+     A          R LNFOOT
+     A                                 20 51'Total'
+     A                                      COLOR(WHT)
+     A            PTOTAL        11Y 2O 20 61EDTCDE(1)
+     A            PKEYS         76A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  Receive an order
+     A          R SHSFL                     SFL
+     A            HSKU          20A  O 11  3
+     A            HNAME         24A  O 11 25
+     A            HLEFT          9Y 3O 11 51EDTCDE(1)
+     A            HQTY           9Y 3B 11 66EDTCDE(3)
+     A                                      DSPATR(UL)
+     A  43                                  DSPATR(RI PC)
+     A          R SHCTL                     SFLCTL(SHSFL)
+     A                                      SFLSIZ(0008)
+     A                                      SFLPAG(0007)
+     A                                      OVERLAY
+     A                                      CF10(10)
+     A  37                                  SFLDSP
+     A N38                                  SFLDSPCTL
+     A  38                                  SFLCLR
+     A  39                                  SFLEND(*MORE)
+     A            HTOPREC        4S 0H      SFLRCDNBR
+     A                                  1  3'KLPURR'
+     A            HTITLE        30A  O  1 28COLOR(WHT)
+     A                                  3  3'Vendor  . . .'
+     A            HVENDNM       40A  O  3 18
+     A                                  4  3'Date  . . . .'
+     A            HDATE         10A  B  4 18DSPATR(UL)
+     A  72                                  DSPATR(RI PC)
+     A                                  4 34'YYYY-MM-DD'
+     A                                  5  3'Packing slip.'
+     A            HSLIP         20A  B  5 18DSPATR(UL)
+     A                                 10  3'Item'
+     A                                      COLOR(WHT)
+     A                                 10 25'Name'
+     A                                      COLOR(WHT)
+     A                                 10 56'To come'
+     A                                      COLOR(WHT)
+     A                                 10 68'Received'
+     A                                      COLOR(WHT)
+     A          R SHFOOT
+     A                                 22  3'F3=Exit   F10=Receive   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            HMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

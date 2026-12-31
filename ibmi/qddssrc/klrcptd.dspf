@@ -1,0 +1,104 @@
+     A* Keel: receipts.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R SPSFL                     SFL
+     A            SERR           1A  H
+     A            SOPT           1A  B  7  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SID            6Y 0O  7  6EDTCDE(Z)
+     A            SDATE         10A  O  7 16
+     A            SORDER         6Y 0O  7 28EDTCDE(Z)
+     A            SVEND         30A  O  7 37
+     A            SINV           6Y 0O  7 70EDTCDE(Z)
+     A          R SPCTL                     SFLCTL(SPSFL)
+     A                                      SFLSIZ(0015)
+     A                                      SFLPAG(0014)
+     A                                      OVERLAY
+     A                                      CA07(07)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLRCPTR'
+     A            CTITLE        30A  O  1 28COLOR(WHT)
+     A                                  3  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  4  5'5=Display   7=Enter the bill'
+     A                                      COLOR(BLU)
+     A                                  6  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  6  6'Receipt'
+     A                                      COLOR(WHT)
+     A                                  6 16'Date'
+     A                                      COLOR(WHT)
+     A                                  6 29'Order'
+     A                                      COLOR(WHT)
+     A                                  6 37'Vendor'
+     A                                      COLOR(WHT)
+     A                                  6 72'Bill'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F7=To bill or all   F12=-
+     A                                      Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  One receipt, and its bill
+     A          R LNSFL                     SFL
+     A            LSKU          20A  O 12  3
+     A            LNAME         26A  O 12 25
+     A            LQTY           9Y 3O 12 53EDTCDE(1)
+     A            LCOST          9Y 4O 12 67EDTCDE(1)
+     A          R LNCTL                     SFLCTL(LNSFL)
+     A                                      SFLSIZ(0008)
+     A                                      SFLPAG(0007)
+     A                                      OVERLAY
+     A  52                                  CF10(10)
+     A  34                                  SFLDSP
+     A N35                                  SFLDSPCTL
+     A  35                                  SFLCLR
+     A  36                                  SFLEND(*MORE)
+     A                                  1  3'KLRCPTR'
+     A            PTITLE        30A  O  1 28COLOR(WHT)
+     A                                  3  3'Vendor  . . .'
+     A            PVEND         40A  O  3 18
+     A                                  4  3'Received  . .'
+     A            PRECEIVED     60A  O  4 18
+     A                                  5  3'Goods . . . .'
+     A            PVALUE        11Y 2O  5 18EDTCDE(1)
+     A                                  5 40'At the costs on the order'
+     A  52                              6  3'Their bill no'
+     A  52        PREF          20A  B  6 18DSPATR(UL)
+     A  70                                  DSPATR(RI PC)
+     A  52                              7  3'Bill date . .'
+     A  52        PDATE         10A  B  7 18DSPATR(UL)
+     A  71                                  DSPATR(RI PC)
+     A  52                              7 30'YYYY-MM-DD'
+     A  52                              8  3'For goods . .'
+     A  52        PGOODS        11Y 2B  8 18EDTCDE(3)
+     A                                      DSPATR(UL)
+     A  72                                  DSPATR(RI PC)
+     A  52                              9  3'Freight, etc.'
+     A  52        PFREIGHT       9Y 2B  9 18EDTCDE(3)
+     A                                      DSPATR(UL)
+     A  73                                  DSPATR(RI PC)
+     A                                 11  3'Item'
+     A                                      COLOR(WHT)
+     A                                 11 25'Name'
+     A                                      COLOR(WHT)
+     A                                 11 56'Quantity'
+     A                                      COLOR(WHT)
+     A                                 11 74'Cost'
+     A                                      COLOR(WHT)
+     A          R LNFOOT
+     A            PKEYS         76A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

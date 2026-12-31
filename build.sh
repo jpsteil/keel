@@ -66,6 +66,7 @@ tables klitem   KLMOVE
 tables klorder  KLSHIPLN
 tables klinv    KLPAY
 tables klwork   KLWORKPT
+tables klpur    KLVPAY
 
 service KLUSERS *NONE 'Keel: users'
 service KLCUSTS *NONE 'Keel: customers' "KLUSERS"
@@ -74,13 +75,16 @@ service KLITEMS *CHG  'Keel: items and stock' "KLUSERS KLACCTS"
 service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUSERS KLACCTS KLITEMS"
 service KLINVS  *CHG  'Keel: invoices and payments' "KLUSERS KLACCTS"
 service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITEMS"
+service KLVENDS *NONE 'Keel: vendors' "KLUSERS"
+service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS"
+service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS"
 
 screen KLUSERD  'Keel: user screens'
 screen KLCUSTD  'Keel: customer screens'
 screen KLACCTD  'Keel: account screens'
 screen KLJRNLD  'Keel: journal entry screens'
 screen KLTRBALD 'Keel: trial balance screen'
-screen KLPICKD  'Keel: F4 window for customers and items'
+screen KLPICKD  'Keel: F4 window for choosing'
 screen KLITEMD  'Keel: item and stock screens'
 screen KLBOMD   'Keel: parts list screen'
 screen KLORDRD  'Keel: sales order screens'
@@ -88,6 +92,11 @@ screen KLSHIPD  'Keel: shipment screens'
 screen KLINVD   'Keel: invoice screens'
 screen KLAGED   'Keel: who owes what screen'
 screen KLWORKD  'Keel: work order screens'
+screen KLVENDD  'Keel: vendor screens'
+screen KLPURD   'Keel: purchase order screens'
+screen KLRCPTD  'Keel: receipt screens'
+screen KLBILLD  'Keel: vendor bill screens'
+screen KLOWED   'Keel: what we owe screen'
 screen KLMENUD  'Keel: main menu'
 
 program KLUSERR  'Keel: user screens program'
@@ -95,7 +104,7 @@ program KLCUSTR  'Keel: customer screens program'
 program KLACCTR  'Keel: account screens program'
 program KLJRNLR  'Keel: journal entry screens program'
 program KLTRBALR 'Keel: trial balance program'
-program KLPICKR  'Keel: F4 window for customers and items'
+program KLPICKR  'Keel: F4 window for choosing'
 program KLBOMR   'Keel: parts list screen program'
 program KLITEMR  'Keel: item and stock screens program'
 program KLORDRR  'Keel: sales order screens program'
@@ -103,6 +112,11 @@ program KLSHIPR  'Keel: shipment screens program'
 program KLINVR   'Keel: invoice screens program'
 program KLAGER   'Keel: who owes what program'
 program KLWORKR  'Keel: work order screens program'
+program KLVENDR  'Keel: vendor screens program'
+program KLPURR   'Keel: purchase order screens program'
+program KLRCPTR  'Keel: receipt screens program'
+program KLBILLR  'Keel: vendor bill screens program'
+program KLOWER   'Keel: what we owe program'
 program KLMENUR  'Keel: main menu program'
 
 wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM($lib/KLMENUR) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) REPLACE(*YES) TEXT('Keel: open the main menu')"

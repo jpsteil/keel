@@ -1,6 +1,6 @@
 # Keel
 
-A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. All of these are built and work on 5250 screens.
+A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing, purchasing and manufacturing. All of these are built and work on 5250 screens.
 
 The rules for each part are in an RPG service program on IBM i, with no screens in it. Everything else calls it:
 
@@ -22,6 +22,9 @@ Service program KLACCTS holds the rules for accounts, journal entries and balanc
 - KLITEMS: items and stock (KLITEMR). There is one stock location, and stock is valued at average cost. Every movement of value posts a journal entry.
 - KLORDRS: sales orders (KLORDRR) and shipments (KLSHIPR). An order that takes the customer over their credit limit is saved on hold, and only an administrator can release it. An order can ship in parts, and can't be changed once some of it has shipped.
 - KLINVS: invoices and payments (KLINVR), and who owes what by age (KLAGER). There is one invoice for each shipment, due in 30 days. Tax is on the goods, not the freight. There are no credit notes yet.
+- KLVENDS: vendors (KLVENDR), with the days we have to pay each one.
+- KLPURS: purchase orders (KLPURR) and receipts (KLRCPTR). An order can be received in parts, and can't be changed once some of it has come. Goods go into stock at the order's costs, against account 2200, "Goods received, not billed".
+- KLBILLS: bills and paying them (KLBILLR), and what we owe by age (KLOWER). There is one bill for each receipt, entered from KLRCPTR. It clears account 2200. Where the bill's goods differ from the order's costs, the difference goes to 5100, and freight goes to 6400, so neither changes what the stock is worth.
 - KLWORKS: parts lists (KLBOMR) and work orders (KLWORKR). All of an order's parts are issued together, and their cost goes to the items made.
 
 KLPICKR is the F4 window for customers and items that these screens share.
@@ -64,7 +67,7 @@ On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
 
 ## Build on IBM i
 
-Copy `build.sh` and `sql/` to a folder on IBM i, then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`), and procedure KLCUST_SAVE is made with `sql/klcust_save.sql`.
+Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`), and procedure KLCUST_SAVE is made with `sql/klcust_save.sql`.
 
 ## Test
 

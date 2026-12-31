@@ -1,0 +1,593 @@
+**free
+// Keel: purchase orders and their receipts.  No screens here.
+ctl-opt nomain option(*srcstmt: *nodebugio);
+
+/copy KEEL/QRPGLESRC,KLCOMM_H
+/copy KEEL/QRPGLESRC,KLUSER_H
+/copy KEEL/QRPGLESRC,KLACCT_H
+/copy KEEL/QRPGLESRC,KLITEM_H
+/copy KEEL/QRPGLESRC,KLPUR_H
+
+dcl-ds ord likeds(po_t);
+dcl-ds lin likeds(poline_t);
+dcl-ds shp likeds(rcpt_t);
+dcl-s wanted     varchar(40);
+dcl-s wantStatus char(1);
+dcl-s wantAll    char(1);
+
+exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+
+// ---------------------------------------------------------------
+dcl-proc po_get export;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    po    likeds(po_t);
+    lines likeds(poline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+
+  exec sql select o.id, o.vendid, c.name, o.orderdate, o.vendref,
+                  o.status,
+                  coalesce((select sum(dec(round(l.qty * l.cost, 2), 13, 2))
+                              from keel.klpoln l
+                             where l.poid = o.id), 0),
+                  o.changedby, o.changed
+             into :ord
+             from keel.klpo o
+             join keel.klvend c on c.id = o.vendid
+            where o.id = :id
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'There is no order ' + %char(id) + '.');
+  elseif sqlcode < 0;
+    return sqlProblem('read the order');
+  endif;
+
+  exec sql declare polines cursor with hold for
+    select l.itemid, i.sku, i.name, l.qty, l.cost, l.received
+      from keel.klpoln l join keel.klitem i on i.id = l.itemid
+     where l.poid = :id
+     order by l.lineno
+     for read only
+     with nc;
+
+  exec sql close polines;
+  exec sql open polines;
+  if sqlcode < 0;
+    return sqlProblem('read the lines');
+  endif;
+  dow count < PO_MAXLINES;
+    exec sql fetch polines into :lin;
+    if sqlcode < 0;
+      result = sqlProblem('read the lines');
+      exec sql close polines;
+      return result;
+    elseif sqlcode = 100;
+      leave;
+    endif;
+    count += 1;
+    lines(count) = lin;
+  enddo;
+  exec sql close polines;
+
+  po = ord;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc po_check export;
+  dcl-pi *n likeds(result_t);
+    po    likeds(po_t);
+    lines likeds(poline_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-ds first  likeds(result_t);
+  dcl-ds result likeds(result_t);
+  dcl-ds item   likeds(item_t);
+  dcl-s i      int(10);
+  dcl-s id     int(10);
+  dcl-s name   varchar(40);
+  dcl-s active char(1);
+  dcl-s amount packed(13: 2);
+  dcl-s total  packed(15: 2) inz(0);
+
+  first = user_may('C');
+  if not first.ok;
+    return first;
+  elseif count < 0 or count > PO_MAXLINES;
+    return problem('': 'An order can have up to '
+                     + %char(PO_MAXLINES) + ' lines.');
+  endif;
+
+  po.vendref = %trim(po.vendref);
+  po.vendname = '';
+  id = po.vendid;
+  exec sql select name, active into :name, :active
+             from keel.klvend where id = :id
+             with nc;
+  if sqlcode < 0;
+    return sqlProblem('check the vendor');
+  elseif sqlcode = 100;
+    first = problem('vendid': 'There is no such vendor. Press F4 for '
+                            + 'a list.');
+  else;
+    po.vendname = name;
+    if active <> 'Y';
+      first = problem('vendid': 'That vendor is not active.');
+    endif;
+  endif;
+  if first.ok and (po.orderdate < d'2000-01-01'
+                or po.orderdate > %date() + %years(1));
+    first = problem('orderdate': 'Check the date.');
+  endif;
+
+  for i = 1 to count;
+    lines(i).name = '';
+    result = item_find(lines(i).sku: item);
+    if result.ok;
+      lines(i).itemid = item.id;
+      lines(i).sku = item.sku;
+      lines(i).name = item.name;
+      if item.active <> 'Y';
+        result = problem('': 'Item ' + item.sku + ' is not active.');
+      elseif lines(i).qty <= 0;
+        result = problem('': 'Type a quantity above 0.');
+      elseif lines(i).cost < 0;
+        result = problem('': 'The cost can''t be below 0.');
+      else;
+        monitor;
+          eval(h) amount = lines(i).qty * lines(i).cost;
+          total += amount;
+        on-error;
+          result = problem('': 'That line''s total is too large.');
+        endmon;
+      endif;
+    endif;
+    if not result.ok and first.ok;
+      first = problem('line' + %char(i): result.message);
+    endif;
+  endfor;
+
+  if not first.ok;
+    return first;
+  elseif count = 0;
+    return problem('': 'An order needs at least one line.');
+  elseif total > 999999999.99;
+    return problem('': 'The total is too large.');
+  endif;
+  po.total = total;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc po_save export;
+  dcl-pi *n likeds(result_t);
+    po    likeds(po_t);
+    lines likeds(poline_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = po_check(po: lines: count);
+  if not result.ok;
+    return result;
+  endif;
+
+  ord = po;
+  result = writeOrder(lines: count);
+  if result.ok;
+    exec sql commit;
+    if sqlcode < 0;
+      result = sqlProblem('finish the order');
+    endif;
+  endif;
+  if not result.ok;
+    exec sql rollback;
+    return result;
+  endif;
+  return po_get(ord.id: po: lines: count);
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc writeOrder;
+  dcl-pi *n likeds(result_t);
+    lines likeds(poline_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-s i       int(10);
+  dcl-s received int(10);
+
+  ord.changedby = user_current();
+
+  if ord.id = 0;
+    exec sql select id into :ord.id from final table (
+      insert into keel.klpo
+             (vendid, orderdate, vendref, changedby)
+      values (:ord.vendid, :ord.orderdate, :ord.vendref, :ord.changedby));
+    if sqlcode < 0;
+      return sqlProblem('save the order');
+    endif;
+  else;
+    exec sql update keel.klpo
+                set vendid = :ord.vendid, orderdate = :ord.orderdate,
+                    vendref = :ord.vendref, changedby = :ord.changedby
+              where id = :ord.id and changed = :ord.changed
+                and status = 'O';
+    if sqlcode = 100;
+      return problem('': 'This order was changed, received or cancelled. '
+                       + 'Open it again.');
+    elseif sqlcode < 0;
+      return sqlProblem('save the order');
+    endif;
+    exec sql select count(*) into :received from keel.klpoln
+              where poid = :ord.id and received > 0;
+    if sqlcode < 0;
+      return sqlProblem('check the receipts');
+    elseif received > 0;
+      return problem('': 'Part of this order has been received, '
+                       + 'so it can''t be changed.');
+    endif;
+    exec sql delete from keel.klpoln where poid = :ord.id;
+    if sqlcode < 0;
+      return sqlProblem('replace the lines');
+    endif;
+  endif;
+
+  for i = 1 to count;
+    lin = lines(i);
+    exec sql insert into keel.klpoln
+                    (poid, lineno, itemid, qty, cost)
+             values (:ord.id, :i, :lin.itemid, :lin.qty, :lin.cost);
+    if sqlcode < 0;
+      return sqlProblem('save the lines');
+    endif;
+  endfor;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc po_cancel export;
+  dcl-pi *n likeds(result_t);
+    id int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s who varchar(30);
+
+  result = user_may('C');
+  if not result.ok;
+    return result;
+  endif;
+  who = user_current();
+
+  // Partly received, it counts as received, and the rest is dropped
+  exec sql update keel.klpo o
+              set changedby = :who,
+                  status = case when
+                             (select count(*) from keel.klpoln l
+                               where l.poid = o.id and l.received > 0) > 0
+                           then 'R' else 'X' end
+            where o.id = :id and o.status = 'O'
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'Only an open order can be cancelled.');
+  elseif sqlcode < 0;
+    return sqlProblem('cancel the order');
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc po_listOpen export;
+  dcl-pi *n likeds(result_t);
+    search varchar(40) const;
+    status char(1) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+  wanted = %upper(%trim(search));
+  wantStatus = status;
+
+  exec sql declare polist cursor with hold for
+    select o.id, o.vendid, c.name, o.orderdate, o.vendref,
+           o.status,
+           coalesce((select sum(dec(round(l.qty * l.cost, 2), 13, 2))
+                       from keel.klpoln l
+                      where l.poid = o.id), 0),
+           o.changedby, o.changed
+      from keel.klpo o
+      join keel.klvend c on c.id = o.vendid
+     where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
+       and (:wantStatus = ' ' or o.status = :wantStatus)
+     order by o.id desc
+     for read only
+     with nc;
+
+  exec sql close polist;
+  exec sql open polist;
+  if sqlcode < 0;
+    return sqlProblem('list the orders');
+  endif;
+  return fine();
+end-proc;
+
+dcl-proc po_listNext export;
+  dcl-pi *n ind;
+    po    likeds(po_t);
+  end-pi;
+
+  exec sql fetch polist into :ord;
+  if sqlcode < 0 or sqlcode = 100;
+    return *off;
+  endif;
+  po = ord;
+  return *on;
+end-proc;
+
+dcl-proc po_listClose export;
+  exec sql close polist;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc rcpt_post export;
+  dcl-pi *n likeds(result_t);
+    rcpt likeds(rcpt_t);
+    qtys packed(13: 3) dim(40);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('C');
+  if not result.ok;
+    return result;
+  elseif rcpt.rcptdate < d'2000-01-01'
+      or rcpt.rcptdate > %date() + %years(1);
+    return problem('rcptdate': 'Check the date.');
+  endif;
+
+  shp = rcpt;
+  shp.id = 0;
+  shp.slip = %trim(shp.slip);
+  shp.receivedby = user_current();
+  result = writeReceipt(qtys);
+  if result.ok;
+    exec sql commit;
+    if sqlcode < 0;
+      result = sqlProblem('finish the receipt');
+    endif;
+  endif;
+  if not result.ok;
+    exec sql rollback;
+    return result;
+  endif;
+  rcpt = shp;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc writeReceipt;
+  dcl-pi *n likeds(result_t);
+    qtys packed(13: 3) dim(40);
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-ds po     likeds(po_t);
+  dcl-ds lines  likeds(poline_t) dim(40);
+  dcl-s count int(10);
+  dcl-s i     int(10);
+  dcl-s some  ind inz(*off);
+  dcl-s left  int(10);
+  dcl-s qty   packed(13: 3);
+  dcl-s value packed(13: 2);
+  dcl-s who   varchar(30);
+
+  // Lock the order first, so nobody else receives or changes it meanwhile
+  who = shp.receivedby;
+  exec sql update keel.klpo set changedby = :who
+            where id = :shp.poid and status = 'O';
+  if sqlcode = 100;
+    return problem('': 'Only an open order can be received.');
+  elseif sqlcode < 0;
+    return sqlProblem('lock the order');
+  endif;
+  result = po_get(shp.poid: po: lines: count);
+  if not result.ok;
+    return result;
+  endif;
+  shp.vendname = po.vendname;
+
+  for i = 1 to count;
+    if qtys(i) < 0;
+      return problem('line' + %char(i): 'A quantity can''t be below 0.');
+    elseif qtys(i) > lines(i).qty - lines(i).received;
+      return problem('line' + %char(i): 'Only '
+             + %char(lines(i).qty - lines(i).received) + ' of '
+             + lines(i).sku + ' are left to receive.');
+    elseif qtys(i) > 0;
+      some = *on;
+    endif;
+  endfor;
+  if not some;
+    return problem('': 'Type how many were received.');
+  endif;
+
+  exec sql select id, received into :shp.id, :shp.received from final table (
+    insert into keel.klrcpt
+           (poid, rcptdate, slip, receivedby)
+    values (:shp.poid, :shp.rcptdate, :shp.slip, :shp.receivedby));
+  if sqlcode < 0;
+    return sqlProblem('save the receipt');
+  endif;
+
+  for i = 1 to count;
+    qty = qtys(i);
+    if qty = 0;
+      iter;
+    endif;
+    monitor;
+      eval(h) value = qty * lines(i).cost;
+    on-error;
+      return problem('line' + %char(i): 'That value is too large.');
+    endmon;
+    result = item_move(lines(i).itemid: 'R': qty: value: shp.rcptdate:
+                       'Receipt ' + %char(shp.id): ACCT_UNBILLED);
+    if not result.ok;
+      return problem('line' + %char(i): result.message);
+    endif;
+    exec sql insert into keel.klrcptln (rcptid, poid, lineno, qty, cost)
+             values (:shp.id, :shp.poid, :i, :qty, :value);
+    if sqlcode < 0;
+      return sqlProblem('save the lines');
+    endif;
+    exec sql update keel.klpoln set received = received + :qty
+              where poid = :shp.poid and lineno = :i;
+    if sqlcode < 0;
+      return sqlProblem('change the order');
+    endif;
+  endfor;
+
+  exec sql select count(*) into :left from keel.klpoln
+            where poid = :shp.poid and received < qty;
+  if sqlcode < 0;
+    return sqlProblem('check the order');
+  elseif left = 0;
+    exec sql update keel.klpo set status = 'R'
+              where id = :shp.poid;
+    if sqlcode < 0;
+      return sqlProblem('close the order');
+    endif;
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc rcpt_get export;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    rcpt  likeds(rcpt_t);
+    lines likeds(poline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+
+  exec sql select s.id, s.poid, c.name, s.rcptdate, s.slip,
+                  coalesce((select sum(sl.cost) from keel.klrcptln sl
+                            where sl.rcptid = s.id), 0),
+                  coalesce(v.id, 0), s.receivedby, s.received
+             into :shp
+             from keel.klrcpt s
+             join keel.klpo o on o.id = s.poid
+             join keel.klvend c on c.id = o.vendid
+             left join keel.klbill v on v.rcptid = s.id
+            where s.id = :id
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'There is no receipt ' + %char(id) + '.');
+  elseif sqlcode < 0;
+    return sqlProblem('read the receipt');
+  endif;
+
+  exec sql declare rcptlines cursor with hold for
+    select l.itemid, i.sku, i.name, sl.qty, l.cost, l.received
+      from keel.klrcptln sl
+      join keel.klpoln l on l.poid = sl.poid
+                            and l.lineno = sl.lineno
+      join keel.klitem i on i.id = l.itemid
+     where sl.rcptid = :id
+     order by sl.lineno
+     for read only
+     with nc;
+
+  exec sql close rcptlines;
+  exec sql open rcptlines;
+  if sqlcode < 0;
+    return sqlProblem('read the lines');
+  endif;
+  dow count < PO_MAXLINES;
+    exec sql fetch rcptlines into :lin;
+    if sqlcode < 0;
+      result = sqlProblem('read the lines');
+      exec sql close rcptlines;
+      return result;
+    elseif sqlcode = 100;
+      leave;
+    endif;
+    count += 1;
+    lines(count) = lin;
+  enddo;
+  exec sql close rcptlines;
+
+  rcpt = shp;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc rcpt_listOpen export;
+  dcl-pi *n likeds(result_t);
+    toBill ind value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+  wantAll = 'Y';
+  if toBill;
+    wantAll = 'N';
+  endif;
+
+  exec sql declare rcptlist cursor with hold for
+    select s.id, s.poid, c.name, s.rcptdate, s.slip,
+           coalesce((select sum(sl.cost) from keel.klrcptln sl
+                     where sl.rcptid = s.id), 0),
+           coalesce(v.id, 0), s.receivedby, s.received
+      from keel.klrcpt s
+      join keel.klpo o on o.id = s.poid
+      join keel.klvend c on c.id = o.vendid
+      left join keel.klbill v on v.rcptid = s.id
+     where :wantAll = 'Y' or v.id is null
+     order by s.id desc
+     for read only
+     with nc;
+
+  exec sql close rcptlist;
+  exec sql open rcptlist;
+  if sqlcode < 0;
+    return sqlProblem('list the receipts');
+  endif;
+  return fine();
+end-proc;
+
+dcl-proc rcpt_listNext export;
+  dcl-pi *n ind;
+    rcpt likeds(rcpt_t);
+  end-pi;
+
+  exec sql fetch rcptlist into :shp;
+  if sqlcode < 0 or sqlcode = 100;
+    return *off;
+  endif;
+  rcpt = shp;
+  return *on;
+end-proc;
+
+dcl-proc rcpt_listClose export;
+  exec sql close rcptlist;
+end-proc;
+
+/copy KEEL/QRPGLESRC,KLRSLT_C
