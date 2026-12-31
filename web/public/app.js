@@ -34,7 +34,7 @@ async function call(method, path, body) {
   let res;
   try {
     res = await fetch(`/api${path}`, {
-      method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body),
+      method, headers: { ...(body && { 'Content-Type': 'application/json' }), ...(me && { 'X-Keel-Company': me.company.id }) }, body: body && JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, { message: 'Keel could not be reached. Is the tunnel still open?' });
@@ -346,7 +346,8 @@ function show(title, buttons, ...content) {
   document.title = `${title} – Keel`;
   root.replaceChildren(h('div', { class: 'frame' },
     h('nav', { 'aria-label': 'Main' },
-      h('a', { class: 'brand', href: '#/home' }, h('img', { src: '/keel.svg', alt: '' }), h('span', {}, 'Keel', me.company.name && h('small', {}, me.company.name))),
+      h('a', { class: 'brand', href: '#/home' }, h('img', { src: '/keel.svg', alt: '' }), h('span', {}, 'Keel', me.companies.length < 2 && me.company.name && h('small', {}, me.company.name))),
+      me.companies.length > 1 && companyChooser(),
       MENU.map(([group, links]) => {
         const mine = links.filter(([to]) => can(SEES[to]));
         return mine.length ? [group && h('h2', {}, group),
@@ -356,6 +357,20 @@ function show(title, buttons, ...content) {
         h('a', { href: '#/account', 'aria-current': here === 'account' && 'page' }, me.name),
         h('a', { href: '#/home', onclick: signOut }, 'Sign out'))),
     h('main', {}, h('div', { class: 'head' }, h('h1', {}, title), buttons), note, content)));
+}
+
+// For those who may go into more than one company
+function companyChooser() {
+  const box = h('select', { 'aria-label': 'Company', onchange: async () => {
+    try {
+      await put('/session', { company: Number(box.value) });
+      me = await get('/session');
+      history.replaceState(null, '', '#/home');
+      render();
+    } catch (error) { oops(error); }
+  } }, me.companies.map((c) => h('option', { value: c.id }, c.name)));
+  box.value = me.company.id;
+  return box;
 }
 
 const say = (text, tone = 'good') => { flash = { text, tone }; };
@@ -403,7 +418,7 @@ function listPage(name, { title, path = `/${name}`, columns, search, filter, add
     };
     let timer;
     await load();
-    show(title, add && can(add[2]) && link(add[0], add[1], true),
+    show(title, add && can(add[2]) && (name !== 'users' || me.company.main) && link(add[0], add[1], true),
       (search || filter || archived) && h('div', { class: 'tools' },
         search && h('input', {
           type: 'search', placeholder: search, 'aria-label': search, value: query.search || '', maxlength: 40,
@@ -813,7 +828,8 @@ recordPage('users', {
     { name: 'ibmiuser', label: 'IBM i user', max: 10, hint: 'Lets them use the 5250 screens' }, ACTIVE_FIELD,
     { name: 'roles', label: 'Roles', type: 'ticks', hint: 'What they allow adds up.', options: (await get('/roles')).filter((r) => r.active === 'Y').map((r) => ({ value: r.id, label: r.name, about: r.about })) }],
   extra: async (u) => ({
-    buttons: u.active === 'Y' && act('Make a web password code', async () => {
+    before: !me.company.main && h('p', { class: 'note' }, 'Only the roles can be changed here, and they count only in this company. The rest is changed in the main company.'),
+    buttons: me.company.main && u.active === 'Y' && act('Make a web password code', async () => {
       try {
         const { code } = await post(`/users/${u.id}/code`);
         const box = dialog(`Code for ${u.username}`, {
@@ -876,17 +892,17 @@ pages.settings = async () => {
 pages.account = async () => {
   const tokens = await get('/tokens');
   show(me.name, null,
-    facts(['User name', me.username], ['Roles', me.roles.join(', ') || 'None yet']),
+    facts(['User name', me.username], [me.companies.length > 1 ? 'Roles in this company' : 'Roles', me.roles.join(', ') || 'None yet']),
     h('p', { class: 'muted' }, 'To change your web password, ask an administrator for a code, then use it on the sign-in page.'),
     h('div', { class: 'head' }, h('h2', {}, 'Tokens for programs'), can('tokens.make') && act('Make a token', () => dialog('Make a token', {
-      about: 'A program that has it can do whatever you can in Keel, for 180 days.', fields: [{ name: 'name', label: 'What it is for', max: 40 }], button: 'Make it',
+      about: `A program that has it can do whatever you can in ${me.companies.length > 1 ? 'this company' : 'Keel'}, for 180 days.`, fields: [{ name: 'name', label: 'What it is for', max: 40 }], button: 'Make it',
       save: async (v) => {
         const { token } = await post('/tokens', v);
         await render();
         root.querySelector('main').append(h('div', { class: 'card' }, h('h2', {}, `Token for ${v.name}`), h('p', {}, 'Copy it now. It isn\'t shown again.'), h('p', { class: 'secret' }, token)));
       },
     }))),
-    table(tokens, [['For', 'name', 'wide'], ['Made', 'created'], ['Works until', 'expires'], ['', (t) => h('button', {
+    table(tokens, [['For', 'name', 'wide'], ...(me.companies.length > 1 ? [['Company', 'company', 'wide']] : []), ['Made', 'created'], ['Works until', 'expires'], ['', (t) => h('button', {
       onclick: async () => { try { await call('DELETE', `/tokens/${t.id}`); say(`The token for ${t.name} no longer works.`); render(); } catch (error) { oops(error); } },
     }, 'Take back')]], { empty: 'You have none.' }),
     h('p', { class: 'muted' }, 'What programs can do is described at ', h('a', { href: '/api/openapi.json' }, '/api/openapi.json'), `. AI tools connect to ${location.origin}/mcp, with a token.`));

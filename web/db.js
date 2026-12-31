@@ -1,34 +1,48 @@
 'use strict';
-// Db2 on this IBM i, as the user running this program. One connection is
-// used, one statement at a time, to stay light on a shared system.
+// Db2 on this IBM i, as the user running this program. Each company has a
+// library of its own, and a connection of its own. A connection does one
+// statement at a time, to stay light on a shared system.
 
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { dbconn, dbstmt } = require('idb-connector');
 
-// Where Keel's tables and procedures are
-const LIBRARY = (process.env.KEEL_LIB || 'KEEL').toUpperCase();
-if (!/^[A-Z$#@][A-Z0-9$#@_]{0,9}$/.test(LIBRARY)) throw new Error('KEEL_LIB isn\'t the name of a library.');
-const SETUP = [`SET SCHEMA ${LIBRARY}`, `SET PATH = SYSTEM PATH, ${LIBRARY}`];
+function nameOf(library) {
+  const name = String(library).trim().toUpperCase();
+  if (!/^[A-Z$#@][A-Z0-9$#@_]{0,9}$/.test(name)) throw new Error('That isn\'t the name of a library. Check KEEL_LIB.');
+  return name;
+}
+// Where the main company's tables and procedures are
+const LIBRARY = nameOf(process.env.KEEL_LIB || 'KEEL');
 
-let conn = null;
-let last = Promise.resolve();
+// Which company's library this request works in
+const working = new AsyncLocalStorage();
+const library = () => working.getStore() || LIBRARY;
+const within = (name, run) => working.run(nameOf(name), run);
 
-async function connection() {
-  if (!conn) {
-    conn = new dbconn();
+const links = new Map();
+function link() {
+  const name = library();
+  if (!links.has(name)) links.set(name, { name, conn: null, last: Promise.resolve() });
+  return links.get(name);
+}
+
+async function connection(to) {
+  if (!to.conn) {
+    to.conn = new dbconn();
     try {
-      conn.conn('*LOCAL');
-      for (const sql of SETUP) await runOn(conn, sql, [], false);
+      to.conn.conn('*LOCAL');
+      for (const sql of [`SET SCHEMA ${to.name}`, `SET PATH = SYSTEM PATH, ${to.name}`]) await runOn(to.conn, sql, [], false);
     } catch (error) {
-      reset();
+      reset(to);
       throw error;
     }
   }
-  return conn;
+  return to.conn;
 }
 
-function reset() {
-  try { conn.disconn(); conn.close(); } catch { /* it was already broken */ }
-  conn = null;
+function reset(to) {
+  try { to.conn.disconn(); to.conn.close(); } catch { /* it was already broken */ }
+  to.conn = null;
 }
 
 function step(call) {
@@ -54,21 +68,23 @@ async function runOn(where, sql, params, wantsRows) {
 }
 
 function queued(sql, params, wantsRows) {
-  const mine = last.then(async () => {
+  // Chosen now, not when its turn comes
+  const to = link();
+  const mine = to.last.then(async () => {
     try {
-      return await runOn(await connection(), sql, params, wantsRows);
+      return await runOn(await connection(to), sql, params, wantsRows);
     } catch (error) {
       // 08 is a lost connection. The next statement gets a new one
-      if (/SQLSTATE=(08|HY)/.test(error.message)) reset();
+      if (/SQLSTATE=(08|HY)/.test(error.message)) reset(to);
       throw error;
     }
   });
-  last = mine.catch(() => {});
+  to.last = mine.catch(() => {});
   return mine;
 }
 
 module.exports = {
-  LIBRARY,
+  LIBRARY, library, within,
   // Rows, with names in lower case and every value a string or null
   query: (sql, params = []) => queued(sql, params, true),
   // How many rows were changed

@@ -21,6 +21,18 @@ Service program KLUSERS decides what each user may do, through the view KLMAY, a
 
 On the web, people sign in with their Keel user name and a web password of their own. An administrator makes a code for them (option 7 on the users screen, or a button on the web), and with it they set the password themselves. The code works once, within a day. Only scrambled forms (scrypt for passwords, SHA-256 for codes, sessions and tokens) are kept, in KLWEBPW and KLSESS. Five wrong tries lock the user for 15 minutes.
 
+## Companies
+
+Keel can keep several companies apart. Each has a library of its own, with its own tables, programs and journal, so its customers, stock and books never mix with another's. The first library is the main company's. It also holds what they share: the users, their web passwords, who is signed in, and the list of companies (table KLCOMP). Roles, and who has which, are each company's own.
+
+Someone may go into the companies where they have a role. With more than one, `KEEL` on a 5250 screen asks which, and the web page has a list at the top of the menu. A token is for the company it was made in. Users are added and changed, and web password codes made, only in the main company. An administrator of another company can only give out roles there.
+
+To add one, make an empty library, then in the build folder on IBM i:
+
+    sh company.sh OTHERLIB "Company name"
+
+The main company's administrators become administrators in it. It takes about 70 MB. After each new version of Keel, build the main company first, then run `sh company.sh OTHERLIB` for each of the others. Nothing in their tables is replaced. The company isn't opened if any of its programs are bound to another library's.
+
 ## Archiving
 
 Nothing is deleted. Archiving a record (option 3 on the lists, or a button on the web) takes it out of the lists, but it still counts in stock and the books. It can be brought back: F9 on the 5250 lists, or "Archived" on the web, shows what was archived. Unfinished business can't be archived, such as an open order or an unpaid invoice. Service program KLARCHS holds these rules. Lines taken off an order or a parts list are kept too.
@@ -82,12 +94,13 @@ On a 5250 screen: `KEEL`, or `YOURLIB/KEEL` if its library isn't in your library
 - `sql/`: the tables and procedures.
 - `web/`: the web server, REST API and MCP server, with the page itself in `web/public/`.
 - `load.sh` and `build.sh`: put the source into members and build it on IBM i.
+- `company.sh`: add another company.
 
 ## Build on IBM i
 
 Keel goes in a library called KEEL. To use another, put `KEEL_LIB=MYLIB` in a file `keel.env` next to `build.sh`, and in the web server's folder too. No source names the library.
 
-Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. Then run `KEEL` yourself, before anyone else does, to become the administrator.
+Copy `build.sh`, `load.sh`, `company.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. Then run `KEEL` yourself, before anyone else does, to become the administrator.
 
 ## Test
 
@@ -95,4 +108,4 @@ On IBM i, in the web folder:
 
     KEEL_LIB=MYLIB node test/live.js
 
-This tries the whole API and MCP server against the real tables and programs, on port 8411. It removes the users and roles it makes, and puts the settings back, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.
+This tries the whole API and MCP server against the real tables and programs, on port 8411. If there is a second company, it also checks that the two stay apart. It removes the users and roles it makes, and puts the settings back, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.

@@ -3,13 +3,17 @@
 # KEEL_LIB says otherwise, here or in a file keel.env next to this one.
 #   sh build.sh            everything
 #   sh build.sh KLITEMS KLITEMD KLITEMR    only these
-# Tables are made only when they aren't there. klrole, klarch, klset and klcred
-# also add columns to older tables, once. Nothing is ever deleted.
+# Tables are made only when they aren't there. klrole, klarch, klset, klcred and
+# klcomp also add columns to older tables, once. Nothing is ever deleted.
+# KEEL_MAIN is the main company's library, when this one is for another company:
+# see company.sh. The source is always the main one's.
 # It stops at the first failure and shows the end of the log.
 
 here=$(cd "$(dirname "$0")" && pwd)
+asked=$KEEL_LIB
 [ -f "$here/keel.env" ] && . "$here/keel.env"
-lib=${KEEL_LIB:-KEEL}
+lib=${asked:-${KEEL_LIB:-KEEL}}
+main=${KEEL_MAIN:-$lib}
 log=$here/build.log
 only=" $* "
 
@@ -19,9 +23,19 @@ wanted() {
   return 1
 }
 
-# in_library COMMAND: run it with the library first in the library list
+# in_library COMMAND: run it with the library first in the library list, and
+# the main one, for the source, last. The current library comes before both, so
+# it is set too: else programs could be bound to another company's
 in_library() {
-  /usr/bin/qsh -c 'liblist -d "$1" >/dev/null 2>&1; liblist -af "$1" >/dev/null; system "$2"' "$lib" "$1"
+  /usr/bin/qsh -c 'liblist -c "$1" >/dev/null || exit 1
+    liblist -d "$1" >/dev/null 2>&1; liblist -af "$1" >/dev/null
+    [ "$1" = "$3" ] || { liblist -d "$3" >/dev/null 2>&1; liblist -al "$3" >/dev/null; }
+    system "$2"' "$lib" "$1" "$main"
+}
+
+# sql FILE: a copy of sql/FILE.sql, with &LIB and &MAIN as the libraries
+sql() {
+  sed "s/&LIB/$lib/g; s/&MAIN/$main/g" "$here/sql/$1.sql" > "$here/ready.sql"
 }
 
 run() {
@@ -41,7 +55,9 @@ tables() {
   if [ -e "/QSYS.LIB/$lib.LIB/$2.FILE" ]; then
     echo "there   tables of $1"
   else
-    run "tables of $1" "RUNSQLSTM SRCSTMF('$here/sql/$1.sql') COMMIT(*NONE) NAMING(*SQL) DFTRDBCOL($lib)"
+    sql "$1"
+    run "tables of $1" "RUNSQLSTM SRCSTMF('$here/ready.sql') COMMIT(*NONE) NAMING(*SQL) DFTRDBCOL($lib)"
+    rm -f "$here/ready.sql"
   fi
 }
 
@@ -51,36 +67,35 @@ service() {
   bound=
   for s in $4; do bound="$bound ($lib/$s)"; done
   [ -n "$bound" ] && bound="BNDSRVPGM($bound)"
-  run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) COMMIT($2) DFTRDBCOL($lib) DBGVIEW(*SOURCE) REPLACE(*YES)"
-  run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($lib/QCLSRC) SRCMBR($1) $bound ACTGRP(${5:-*CALLER}) TEXT('$3')"
+  run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($main/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) COMMIT($2) DFTRDBCOL($lib) DBGVIEW(*SOURCE) REPLACE(*YES)"
+  run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($main/QCLSRC) SRCMBR($1) $bound ACTGRP(${5:-*CALLER}) TEXT('$3')"
   # Fails when it's listed already, which is fine
   system "ADDBNDDIRE BNDDIR($lib/KEEL) OBJ(($lib/$1 *SRVPGM))" > /dev/null 2>&1
 }
 
 # procedures FILE: run sql/FILE.sql each time, as it only puts in place what
 # belongs there: procedures, views and the list of rights.
-# &LIB in it stands for the library
 procedures() {
   wanted "$1" || return 0
-  sed "s/&LIB/$lib/g" "$here/sql/$1.sql" > "$here/procedures.sql"
-  run "$1" "RUNSQLSTM SRCSTMF('$here/procedures.sql') COMMIT(*NONE) NAMING(*SQL)"
-  rm -f "$here/procedures.sql"
+  sql "$1"
+  run "$1" "RUNSQLSTM SRCSTMF('$here/ready.sql') COMMIT(*NONE) NAMING(*SQL) DFTRDBCOL($lib)"
+  rm -f "$here/ready.sql"
 }
 
 screen() {
   wanted "$1" || return 0
-  run "screen $1" "CRTDSPF FILE($lib/$1) SRCFILE($lib/QDDSSRC) SRCMBR($1) REPLACE(*YES) CHRID(*JOBCCSID) TEXT('$2')"
+  run "screen $1" "CRTDSPF FILE($lib/$1) SRCFILE($main/QDDSSRC) SRCMBR($1) REPLACE(*YES) CHRID(*JOBCCSID) TEXT('$2')"
 }
 
 program() {
   wanted "$1" || return 0
-  run "program $1" "CRTBNDRPG PGM($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) REPLACE(*YES) DBGVIEW(*SOURCE) TEXT('$2')"
+  run "program $1" "CRTBNDRPG PGM($lib/$1) SRCFILE($main/QRPGLESRC) SRCMBR($1) REPLACE(*YES) DBGVIEW(*SOURCE) TEXT('$2')"
 }
 
 tables klcust   KLCUST
-tables kluser   KLUSER
+if [ "$lib" = "$main" ]; then tables kluser KLUSER; else procedures klshare; fi
 tables klacct   KLLINE
-tables klweb    KLSESS
+[ "$lib" = "$main" ] && tables klweb KLSESS
 tables klitem   KLMOVE
 tables klorder  KLSHIPLN
 tables klinv    KLPAY
@@ -90,7 +105,9 @@ tables klrole   KLFIRST
 tables klarch   KLORDERX1
 tables klset    KLSETACX1
 tables klcred   KLCREDX1
+[ "$lib" = "$main" ] && tables klcomp KLCOMPX1
 procedures klrights
+procedures klenter
 
 service KLUSERS *NONE 'Keel: users'
 service KLARCHS *NONE 'Keel: archiving' "KLUSERS"
@@ -129,6 +146,7 @@ screen KLOWED   'Keel: what we owe screen'
 screen KLROLED  'Keel: role screens'
 screen KLSETD   'Keel: company settings screen'
 screen KLMENUD  'Keel: main menu'
+screen KLCOMPD  'Keel: company screen'
 
 program KLUSERR  'Keel: user screens program'
 program KLCUSTR  'Keel: customer screens program'
@@ -152,9 +170,13 @@ program KLROLER  'Keel: role screens program'
 program KLSETR   'Keel: company settings program'
 program KLPKLR   'Keel: print a picking list'
 program KLMENUR  'Keel: main menu program'
+program KLCOMPR  'Keel: choose a company'
 
-# PRDLIB puts the library in the library list while Keel is open
-wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM($lib/KLMENUR) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) PRDLIB($lib) REPLACE(*YES) TEXT('Keel: open the main menu')"
+# PRDLIB puts the library in the library list while Keel is open. KEEL asks
+# which company, if there is more than one to choose from. It then runs that
+# company's KEELMENU, so that its library takes the place of this one
+wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM($lib/KLCOMPR) SRCFILE($main/QCLSRC) SRCMBR(KEEL) PRDLIB($lib) REPLACE(*YES) TEXT('Keel: open the main menu')"
+wanted KEELMENU && run "command KEELMENU" "CRTCMD CMD($lib/KEELMENU) PGM($lib/KLMENUR) SRCFILE($main/QCLSRC) SRCMBR(KEEL) PRDLIB($lib) REPLACE(*YES) TEXT('Keel: the menu of one company')"
 
 rm -f "$log"
 echo "Done."

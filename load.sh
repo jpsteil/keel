@@ -5,8 +5,9 @@
 # A member that is already there is replaced.
 
 here=$(cd "$(dirname "$0")" && pwd)
+asked=$KEEL_LIB
 [ -f "$here/keel.env" ] && . "$here/keel.env"
-lib=${KEEL_LIB:-KEEL}
+lib=${asked:-${KEEL_LIB:-KEEL}}
 
 for f in "$here"/ibmi/*/*; do
   file=$(basename "$(dirname "$f")" | tr a-z A-Z)

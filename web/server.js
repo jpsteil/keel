@@ -88,6 +88,12 @@ async function api(req, res, url) {
   if (site && site !== 'same-origin' && site !== 'none') throw new Problem(403, 'Not from another web site.');
 
   const user = route.cookie === 'start' ? null : await callerOf(req);
+  // The page says which company it is showing. It may be another one by now,
+  // if they changed it in another window
+  const showing = req.headers['x-keel-company'];
+  if (showing && user && route.path !== '/session' && showing !== String(user.company.id)) {
+    throw new Problem(409, 'You went to another company in another window. Nothing was done. Reload this page to go there too.');
+  }
   mustBeAllowed(route, user);
   const sent = req.method === 'GET' ? {} : await readBody(req);
   const out = await perform(route, user, wanted, Object.fromEntries(url.searchParams), sent);

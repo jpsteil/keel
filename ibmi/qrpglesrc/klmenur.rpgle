@@ -1,5 +1,6 @@
 **free
-// Keel: main menu.  Start: command KEEL
+// Keel: main menu of one company.  Start: command KEEL, which may ask
+// for the company first, or KEELMENU in the company's library
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
 

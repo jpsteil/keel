@@ -27,6 +27,7 @@ nav { background: var(--side); color: var(--side-text); padding: 1rem .7rem; dis
 nav .brand { display: flex; align-items: center; gap: .6rem; color: #fff; font-size: 1.25rem; font-weight: 650; padding: 0 .5rem .7rem; }
 nav .brand img { width: 28px; }
 nav .brand small { display: block; font-size: .78rem; font-weight: 400; opacity: .8; }
+nav select { width: auto; margin: 0 .4rem .3rem; background: var(--side-on); color: #fff; border-color: transparent; }
 nav h2 { font-size: .75rem; font-weight: 600; margin: .9rem .5rem .2rem; opacity: .75; }
 nav a { color: inherit; padding: .32rem .6rem; border-radius: 6px; }
 nav h2 ~ a { padding-left: 1.35rem; }

@@ -48,7 +48,8 @@ dcl-proc set_save export;
     count    int(10) value;
   end-pi;
   dcl-ds result likeds(result_t);
-  dcl-s i int(10);
+  dcl-s i       int(10);
+  dcl-s library varchar(10);
 
   result = user_may('settings.change');
   if not result.ok;
@@ -100,6 +101,12 @@ dcl-proc set_save export;
                      + 'Open them again to see the change.');
   elseif sqlcode < 0;
     return sqlProblem('save the settings');
+  endif;
+  // The list of companies has a copy of the name
+  library = %trimr(pgm.library);
+  exec sql update klcomp set name = :cfg.name where library = :library;
+  if sqlcode < 0;
+    return sqlProblem('save the company''s name');
   endif;
   for i = 1 to count;
     sac = accts(i);

@@ -5,6 +5,11 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 
+// The library this is in, which is the company it works for
+dcl-ds pgm psds qualified;
+  library char(10) pos(81);
+end-ds;
+
 // The signed-on user, 0 if nobody is.  Shared by every Keel program in
 // the same activation group
 dcl-s meId     int(10) inz(0);
@@ -14,6 +19,7 @@ dcl-s meActive char(1);
 dcl-ds rec likeds(user_t);
 dcl-ds rol likeds(role_t);
 dcl-ds rgt likeds(right_t);
+dcl-ds cmp likeds(company_t);
 
 exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
 
@@ -158,6 +164,58 @@ dcl-proc user_current export;
 end-proc;
 
 // ---------------------------------------------------------------
+dcl-proc user_companies export;
+  dcl-pi *n likeds(result_t);
+    companies likeds(company_t) dim(50);
+    count     int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
+  result = user_may('');
+  if not result.ok;
+    return result;
+  endif;
+  exec sql declare mycomps cursor for
+    select c.id, c.library, coalesce(nullif(c.name, ''), c.library)
+      from klcomp c
+     where c.active = 'Y' and exists (
+           select 1 from klenter e
+            where e.compid = c.id and e.userid = :meId)
+     order by c.ismain desc, upper(c.name), c.id
+     for read only;
+  exec sql close mycomps;
+  exec sql open mycomps;
+  if sqlcode < 0;
+    return sqlProblem('list your companies');
+  endif;
+  dow count < MAX_COMPANIES;
+    exec sql fetch mycomps into :cmp;
+    if sqlcode <> 0;
+      leave;
+    endif;
+    count += 1;
+    companies(count) = cmp;
+  enddo;
+  exec sql close mycomps;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// If it can't tell, it is not the main one, which may do less
+// ---------------------------------------------------------------
+dcl-proc isMain;
+  dcl-pi *n ind end-pi;
+  dcl-s library varchar(10);
+  dcl-s found   int(10);
+
+  library = %trimr(pgm.library);
+  exec sql select count(*) into :found from klcomp
+            where library = :library and ismain = 'Y';
+  return (sqlcode = 0 and found = 1);
+end-proc;
+
+// ---------------------------------------------------------------
 dcl-proc user_get export;
   dcl-pi *n likeds(result_t);
     id   int(10) value;
@@ -199,8 +257,9 @@ dcl-proc user_save export;
     count   int(10) value;
   end-pi;
   dcl-ds result likeds(result_t);
-  dcl-s i  int(10);
-  dcl-s id int(10);
+  dcl-s i    int(10);
+  dcl-s id   int(10);
+  dcl-s same int(10);
 
   result = user_may('admin');
   if not result.ok;
@@ -219,7 +278,22 @@ dcl-proc user_save export;
     return result;
   endif;
 
-  if rec.id = 0;
+  if not isMain();
+    if rec.id = 0;
+      return problem('': 'Add users in the main company, '
+                       + 'then give them roles here.');
+    endif;
+    exec sql select count(*) into :same from kluser
+              where id = :rec.id and username = :rec.username
+                and name = :rec.name and active = :rec.active
+                and coalesce(ibmiuser, '') = :rec.ibmiuser;
+    if sqlcode < 0;
+      return sqlProblem('check the user');
+    elseif same = 0;
+      return problem('': 'Only their roles can be changed here. '
+                       + 'Change the rest in the main company.');
+    endif;
+  elseif rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into kluser
              (username, name, ibmiuser, active, changedby)
@@ -300,7 +374,11 @@ dcl-proc check;
     endif;
   endif;
 
-  if count < 1 or count > MAX_ROLES;
+  // With other companies, someone may have no role in this one
+  exec sql select count(*) into :others from klcomp where active = 'Y';
+  if sqlcode < 0;
+    return sqlProblem('look for companies');
+  elseif count < 0 or count > MAX_ROLES or (count = 0 and others < 2);
     return problem('roles': 'Choose at least one role.');
   endif;
   for i = 1 to count;
@@ -679,6 +757,9 @@ dcl-proc user_webCode export;
   dcl-s i     int(10);
 
   code = '';
+  if user_can('admin') and not isMain();
+    return problem('': 'Codes are made in the main company.');
+  endif;
   result = user_get(id: rec);
   if not result.ok;
     return result;

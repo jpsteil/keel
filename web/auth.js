@@ -60,11 +60,19 @@ async function countTry(userId) {
   if (counted !== 1) throw new Problem(429, LOCKED);
 }
 
-async function startSession(userId, kind, name, expires) {
+// The companies someone may go into, the main one first
+const companiesOf = async (userId) => (await db.query(
+  `SELECT C.ID, COALESCE(NULLIF(C.NAME, ''), C.LIBRARY) AS NAME FROM KLCOMP C
+    WHERE C.ACTIVE = 'Y' AND C.ID IN (SELECT E.COMPID FROM KLENTER E WHERE E.USERID = ?)
+    ORDER BY C.ISMAIN DESC, UPPER(C.NAME), C.ID`, [userId])).map((c) => ({ id: +c.id, name: c.name.trim() }));
+
+// Without a company it is for the first one they may go into
+async function startSession(userId, kind, name, expires, companyId) {
+  const company = companyId || (await companiesOf(userId))[0]?.id || null;
   const secret = (kind === 'T' ? 'keel_' : '') + crypto.randomBytes(32).toString('hex');
   await db.change(
-    `INSERT INTO KLSESS (HASH, USERID, KIND, NAME, EXPIRES)
-     VALUES (?, ?, ?, ?, CURRENT TIMESTAMP + ${expires})`, [sha256(secret), userId, kind, name]);
+    `INSERT INTO KLSESS (HASH, USERID, KIND, NAME, COMPID, EXPIRES)
+     VALUES (?, ?, ?, ?, ${company ? Number(company) : 'NULL'}, CURRENT TIMESTAMP + ${expires})`, [sha256(secret), userId, kind, name]);
   return secret;
 }
 
@@ -108,23 +116,37 @@ async function setPassword(username, code, password) {
 async function whoIs(secret) {
   if (!secret || secret.length > 100) return null;
   const [row] = await db.query(
-    `SELECT U.ID, U.USERNAME, U.NAME, S.KIND, S.ID AS SESSION
+    `SELECT U.ID, U.USERNAME, U.NAME, S.KIND, S.ID AS SESSION, C.ID AS COMPID, C.LIBRARY, C.ISMAIN
        FROM KLSESS S JOIN KLUSER U ON U.ID = S.USERID
+       JOIN KLCOMP C ON C.ACTIVE = 'Y' AND (C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y'))
       WHERE S.HASH = ? AND S.EXPIRES > CURRENT TIMESTAMP AND U.ACTIVE = 'Y'`, [sha256(secret)]);
   if (!row) return null;
-  // Asked each time, so a change of roles works at once
+  const { compid, library, ismain, ...user } = row;
+  const company = { id: +compid, library: library.trim(), main: ismain === 'Y' };
+  return db.within(company.library, () => withRights({ ...user, id: +user.id, session: +user.session, company }));
+}
+
+// What they may do in the company they are in. Asked each time, so a change
+// of roles works at once
+async function withRights(user) {
   const all = await db.query(
     `SELECT G.CODE, G.NAME, CASE WHEN M.CODE IS NULL THEN 'N' ELSE 'Y' END AS MAY
-       FROM KLRIGHT G LEFT JOIN KLMAY M ON M.CODE = G.CODE AND M.USERID = ? ORDER BY G.SEQ`, [+row.id]);
+       FROM KLRIGHT G LEFT JOIN KLMAY M ON M.CODE = G.CODE AND M.USERID = ? ORDER BY G.SEQ`, [user.id]);
   const roles = await db.query(
     `SELECT R.NAME FROM KLUSERRL X JOIN KLROLE R ON R.ID = X.ROLEID
-      WHERE X.USERID = ? AND R.ACTIVE = 'Y' ORDER BY R.NAME`, [+row.id]);
+      WHERE X.USERID = ? AND R.ACTIVE = 'Y' ORDER BY R.NAME`, [user.id]);
   return {
-    ...row, id: +row.id, session: +row.session, roles: roles.map((r) => r.name),
+    ...user, roles: roles.map((r) => r.name),
     rights: new Set(all.filter((g) => g.may === 'Y').map((g) => g.code)), names: new Map(all.map((g) => [g.code, g.name])),
   };
 }
 
+// Go to another company, for a signed-in browser
+async function enter(user, companyId) {
+  if (!(await companiesOf(user.id)).some((c) => c.id === companyId)) throw new Problem(403, 'You have no role in that company.', 'company');
+  await db.change(`UPDATE KLSESS SET COMPID = ${Number(companyId)} WHERE ID = ? AND KIND = 'S'`, [user.session]);
+}
+
 const signOut = (user) => db.change('DELETE FROM KLSESS WHERE ID = ?', [user.session]);
 
-module.exports = { SESSION_HOURS, signIn, setPassword, whoIs, signOut, startSession };
+module.exports = { SESSION_HOURS, signIn, setPassword, whoIs, companiesOf, enter, signOut, startSession };

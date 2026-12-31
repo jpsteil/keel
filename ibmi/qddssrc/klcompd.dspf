@@ -1,0 +1,30 @@
+     A* Keel: choose a company.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R COSFL                     SFL
+     A            COPT           1A  B  7  4DSPATR(UL)
+     A            CNAME         40A  O  7  8
+     A          R COCTL                     SFLCTL(COSFL)
+     A                                      SFLSIZ(0013)
+     A                                      SFLPAG(0012)
+     A                                      OVERLAY
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A                                  1  3'KLCOMPR'
+     A                                  1 29'Keel - Choose a company'
+     A                                      COLOR(WHT)
+     A                                  4  3'Type 1 next to one, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  6  3'Opt'
+     A                                      COLOR(WHT)
+     A                                  6  8'Company'
+     A                                      COLOR(WHT)
+     A          R COFOOT
+     A                                 22  3'F3=Exit   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            CMSG          76A  O 23  3COLOR(RED)

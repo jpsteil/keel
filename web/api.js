@@ -141,7 +141,12 @@ function archivable(path, what, kind, right, get, hide = {}) {
 const DEFAULTS = 'NAME, INVDAYS, TAXRATE, TERMS';
 const person = async (user) => ({
   id: user.id, username: user.username, name: user.name, roles: user.roles, rights: [...user.rights],
-  company: (await read(`SELECT ${DEFAULTS}${user.rights.has('money.credit') ? ', CREDITLIM' : ''} FROM KLSET`))[0],
+  company: {
+    ...(await read(`SELECT ${DEFAULTS}${user.rights.has('money.credit') ? ', CREDITLIM' : ''} FROM KLSET`))[0],
+    id: user.company.id, main: user.company.main,
+  },
+  // A token is for one company only
+  ...(user.kind === 'S' && { companies: await auth.companiesOf(user.id) }),
 });
 
 route('POST', '/session', 'Sign in on the web page', {
@@ -155,18 +160,26 @@ route('POST', '/password', 'Set a web password with a one-time code from an admi
 
 route('GET', '/session', 'Who you are, and what you may do', { needs: ANYONE }, async ({ user }) => ({ ...await person(user), today: await today() }));
 
+route('PUT', '/session', 'Go to another company', {
+  needs: ANYONE, browser: true, body: { company: number(9, 0, { required: true, about: 'Its id, from /session' }) },
+}, async ({ user, body }) => {
+  await auth.enter(user, body.company);
+  return {};
+});
+
 route('DELETE', '/session', 'Sign out', { needs: ANYONE, browser: true, cookie: 'end' }, async ({ user }) => {
   await auth.signOut(user);
   return {};
 });
 
 route('GET', '/tokens', 'Your tokens for programs', { needs: ANYONE, browser: true }, async ({ user }) => read(
-  `SELECT ID, NAME, CHAR(DATE(CREATED), ISO) AS CREATED, CHAR(DATE(EXPIRES), ISO) AS EXPIRES
-     FROM KLSESS WHERE USERID = ? AND KIND = 'T' ORDER BY ID`, [user.id]));
+  `SELECT S.ID, S.NAME, COALESCE(NULLIF(C.NAME, ''), C.LIBRARY) AS COMPANY, CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
+     FROM KLSESS S JOIN KLCOMP C ON C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y')
+    WHERE S.USERID = ? AND S.KIND = 'T' ORDER BY S.ID`, [user.id]));
 
-route('POST', '/tokens', 'Make a token for a program. It is shown once, and lasts 180 days', {
+route('POST', '/tokens', 'Make a token for a program, for the company you are in. It is shown once, and lasts 180 days', {
   needs: 'tokens.make', browser: true, body: { name: text(40, { required: true }) }, made: true,
-}, async ({ user, body }) => ({ token: await auth.startSession(user.id, 'T', body.name, '180 DAYS') }));
+}, async ({ user, body }) => ({ token: await auth.startSession(user.id, 'T', body.name, '180 DAYS', user.company.id) }));
 
 route('DELETE', '/tokens/:id', 'Take back a token', { needs: ANYONE, browser: true }, async ({ user, params }) => {
   const gone = await db.change(
@@ -675,7 +688,7 @@ async function getSettings() {
   const [settings] = await read(`SELECT NAME, ADDRESS, CITY, REGION, POSTCODE, PHONE, EMAIL, TAXNO, INVDAYS, TAXRATE, CREDITLIM, TERMS,
     CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KLSET`);
   const accounts = await read('SELECT S.CODE, S.NAME, S.ACCTNO, A.NAME AS ACCTNAME FROM KLSETAC S JOIN KLACCT A ON A.ACCTNO = S.ACCTNO ORDER BY S.SEQ');
-  return { ...settings, library: db.LIBRARY, accounts };
+  return { ...settings, library: db.library(), accounts };
 }
 route('GET', '/settings', 'Company settings, and the accounts Keel posts to by itself', { needs: 'settings.see' }, getSettings);
 route('PUT', '/settings', 'Change company settings. Send every field. Accounts can be left out', {
@@ -841,8 +854,12 @@ function refuseHidden(body, gone) {
   }
 }
 
-// Every call comes through here, from the REST API and from MCP
-async function perform(route, user, path, query, body) {
+// Every call comes through here, from the REST API and from MCP. All it
+// reads and changes is in the library of the company the user is in
+const perform = (route, user, ...rest) =>
+  (user ? db.within(user.company.library, () => performHere(route, user, ...rest)) : performHere(route, user, ...rest));
+
+async function performHere(route, user, path, query, body) {
   mustBeAllowed(route, user);
   for (const name of Object.keys(query)) {
     if (!Object.hasOwn(route.query, name)) throw new Problem(422, `There is no option called ${name.slice(0, 40)}.`);

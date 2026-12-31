@@ -66,7 +66,9 @@ async function main() {
     await tests();
   } finally {
     server.kill();
+    const libraries = (await db.query('SELECT LIBRARY FROM KLCOMP')).map((c) => c.library);
     for (const { id } of made) {
+      for (const library of libraries) await db.within(library, () => db.change('DELETE FROM KLUSERRL WHERE USERID = ?', [id]));
       await db.change('DELETE FROM KLSESS WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLWEBPW WHERE USERID = ?', [id]);
       await db.change('DELETE FROM KLUSER WHERE ID = ? AND CHANGEDBY = ?', [id, 'api test']);
@@ -333,6 +335,95 @@ async function access(admin, day, vendor, lamp) {
   await db.change('UPDATE KLUSER SET CHANGEDBY = ? WHERE ID = ?', ['api test', uid]);
 }
 
+// Each company is on its own. Only tried when there is a second one
+async function companies(admin, day) {
+  const [second] = await db.query("SELECT ID, LIBRARY FROM KLCOMP WHERE ISMAIN = 'N' AND ACTIVE = 'Y' ORDER BY ID");
+  if (!second) { console.log('Only one company, so nothing was tried between companies'); return; }
+  const there = Number(second.id);
+  const lib = second.library.trim();
+  const inThere = (run) => db.within(lib, run);
+  const giveRole = (user, role) => inThere(() => db.change('INSERT INTO KLUSERRL (USERID, ROLEID) SELECT CAST(? AS INTEGER), ID FROM KLROLE WHERE NAME = ?', [user.id, role]));
+  const enter = (user, company) => call(user.auth, 'PUT', '/api/session', { company });
+  const session = async (user) => (await call(user.auth, 'GET', '/api/session')).body;
+
+  // Its programs are bound only to its own, and so is every other company's
+  const strays = await db.query(`SELECT B.PROGRAM_LIBRARY, B.PROGRAM_NAME, B.BOUND_SERVICE_PROGRAM_LIBRARY FROM KLCOMP C
+    JOIN QSYS2.BOUND_SRVPGM_INFO B ON B.PROGRAM_LIBRARY = C.LIBRARY
+    WHERE B.BOUND_SERVICE_PROGRAM LIKE 'KL%' AND B.BOUND_SERVICE_PROGRAM_LIBRARY <> C.LIBRARY`);
+  ok('programs use only their own company', strays.length === 0, strays.slice(0, 3));
+
+  // An administrator here is nobody there
+  const here = (await session(admin)).company.id;
+  ok('main company first', (await session(admin)).company.main === true && (await session(admin)).companies.length === 1);
+  ok('no role there, no way in', (await enter(admin, there)).status === 403);
+  ok('no such company', (await enter(admin, 999999)).status === 403);
+  const [direct] = await inThere(() => db.query('CALL KLAPI(?, ?, ?)', [admin.id, 'order.cancel', '{"id":1}']));
+  ok('nor through its RPG', direct.ok === 'N' && /roles don't let you/.test(direct.message), direct);
+
+  // Looks here, runs the place there
+  const both = await newUser('View only');
+  await giveRole(both, 'Administrator');
+  ok('two companies to choose from', (await session(both)).companies.length === 2 && (await session(both)).company.id === here);
+  ok('can\'t add here', (await call(both.auth, 'POST', '/api/customers', { name: 'Company test' })).status === 403);
+  const hereToken = (await call(both.auth, 'POST', '/api/tokens', { name: 'here' })).body.token;
+  ok('went there', (await enter(both, there)).status === 200 && (await session(both)).company.id === there && (await session(both)).company.main === false);
+  const settings = (await call(both.auth, 'GET', '/api/settings')).body;
+  ok('its own library', settings.library === lib && settings.library !== db.LIBRARY, settings);
+  const added = await call(both.auth, 'POST', '/api/customers', { name: 'Company test' });
+  ok('can add there', added.status === 201, added);
+  try {
+    const names = async (auth) => (await call(auth, 'GET', '/api/customers?search=Company%20test')).body.length;
+    ok('it is only there', (await names(both.auth)) === 1 && (await names(admin.auth)) === 0);
+    const thereToken = (await call(both.auth, 'POST', '/api/tokens', { name: 'there' })).body.token;
+    const bearer = (token) => ({ Authorization: `Bearer ${token}` });
+    ok('tokens stay in their company', (await names(bearer(thereToken))) === 1 && (await names(bearer(hereToken))) === 0);
+    ok('a token can\'t move', (await call(bearer(hereToken), 'PUT', '/api/session', { company: there })).status === 403);
+    ok('tokens say which', (await call(both.auth, 'GET', '/api/tokens')).body.map((t) => t.company).filter((name, i, all) => all.indexOf(name) === i).length === 2);
+    const overview = await call(bearer(thereToken), 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'overview', arguments: {} } });
+    ok('AI tool is there', JSON.parse(overview.body.result.content[0].text).you.company.id === there, overview);
+
+    // Many at once, in both
+    const mixed = await Promise.all(Array.from({ length: 24 }, (_, i) => call(i % 2 ? both.auth : admin.auth, 'GET', '/api/settings').then((r) => r.body.library === (i % 2 ? lib : db.LIBRARY))));
+    ok('at the same time', mixed.every(Boolean), mixed);
+
+    // A page still showing the other company does nothing
+    const stale = await call(both.auth, 'POST', '/api/customers', { name: 'Company test 2' }, { 'X-Keel-Company': String(here) });
+    ok('old page refused', stale.status === 409, stale);
+    ok('right page works', (await call(both.auth, 'GET', '/api/customers', undefined, { 'X-Keel-Company': String(there) })).status === 200);
+
+    // Users are shared, so only the main company changes them
+    const clerk = await newUser();
+    ok('nobody without a role', (await session(clerk)).companies.length === 0 && (await session(clerk)).rights.length === 0);
+    const { web, changedby, rolenames, id, ...as } = (await call(both.auth, 'GET', `/api/users/${clerk.id}`)).body;
+    const save = (change) => call(both.auth, 'PUT', `/api/users/${clerk.id}`, { ...as, ...change });
+    ok('no new user there', (await call(both.auth, 'POST', '/api/users', { username: 'test.no', name: 'x', roles: [] })).status === 422);
+    ok('no new name there', (await save({ name: 'Changed' })).status === 422);
+    ok('no IBM i user there', (await save({ ibmiuser: 'TESTNO' })).status === 422);
+    const code = await call(both.auth, 'POST', `/api/users/${admin.id}/code`);
+    ok('no code there', code.status === 422 && /main company/.test(code.body.message), code);
+    const warehouse = (await call(both.auth, 'GET', '/api/roles')).body.find((r) => r.name === 'Warehouse');
+    const given = await save({ roles: [warehouse.id] });
+    ok('role given there', given.status === 200 && given.body.roles.join() === String(warehouse.id), given);
+    const again = await call({}, 'POST', '/api/session', { username: clerk.username, password: clerk.password });
+    clerk.auth = { Cookie: again.cookie };
+    ok('signs in to their only company', (await session(clerk)).company.id === there && (await session(clerk)).roles.join() === 'Warehouse');
+    ok('and not here', (await enter(clerk, here)).status === 403);
+    ok('role taken away there', (await save({ roles: [] })).status === 200);
+    ok('works at once', (await call(clerk.auth, 'GET', '/api/customers')).status === 403);
+    ok('nothing given here', (await call(admin.auth, 'GET', `/api/users/${clerk.id}`)).body.roles.length === 0);
+
+    // Its books are its own
+    const entry = await call(both.auth, 'POST', '/api/entries', { date: day, descr: 'API test', lines: [{ acctno: 6300, debit: 1 }, { acctno: 1000, credit: 1 }] });
+    ok('entry there', entry.status === 201, entry);
+    ok('reversed there', (await call(both.auth, 'POST', `/api/entries/${entry.body.id}/reverse`, { date: day })).status === 201);
+    const [sum] = await inThere(() => db.query('SELECT COALESCE(SUM(AMOUNT), 0) AS N FROM KLLINE'));
+    ok('its books balance', Number(sum.n) === 0, sum);
+  } finally {
+    await inThere(() => db.change("DELETE FROM KLCUST WHERE NAME LIKE 'Company test%'"));
+  }
+  ok('back here', (await enter(both, here)).status === 200 && (await session(both)).company.id === here);
+}
+
 // Settings are changed and then put back
 async function settings(admin) {
   const A = admin.auth;
@@ -557,6 +648,7 @@ async function tests() {
   await access(admin, day, vendor, lamp);
   await settings(admin);
   await mcp(admin, viewer, token2, day, vendor, lamp);
+  await companies(admin, day);
   await looks();
   const [sums] = await db.query(`SELECT (SELECT SUM(AMOUNT) FROM KLLINE) AS ALL_LINES,
     (SELECT SUM(VALUE) FROM KLSTOCK) - (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 1200) AS STOCK,

@@ -13,6 +13,14 @@ dcl-ds user_t qualified template;
   roles     varchar(60);      // the names of their roles, filled in
 end-ds;
 
+dcl-c MAX_COMPANIES 50;
+
+dcl-ds company_t qualified template;
+  id      int(10);
+  library varchar(10);
+  name    varchar(40);        // its library, if it has no name yet
+end-ds;
+
 dcl-c MAX_ROLES  50;
 dcl-c MAX_RIGHTS 100;
 
@@ -61,7 +69,15 @@ end-pr;
 // The signed-on user's name, for changed-by columns
 dcl-pr user_current varchar(30) end-pr;
 
-// Managing users.  Only administrators may
+// The companies this user may go into, the main one first
+dcl-pr user_companies likeds(result_t);
+  companies likeds(company_t) dim(50);
+  count     int(10);
+end-pr;
+
+// Managing users.  Only administrators may.  Companies share the users, so
+// only the main company's administrators add and change them, or make
+// codes.  In another company, user_save only changes the roles there
 dcl-pr user_get likeds(result_t);
   id   int(10) value;
   user likeds(user_t);
