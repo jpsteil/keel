@@ -4,6 +4,15 @@
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
 
+// With no parameters this starts at the list.  Given an item,
+// it only adds one for it, and says how that went
+dcl-pi *n;
+  newFor int(10) const options(*nopass);
+  said   varchar(76) options(*nopass);
+  ok     ind options(*nopass);
+  exited ind options(*nopass);
+end-pi;
+
 dcl-f KLWORKD workstn extdesc('KLWORKD') extfile(*extdesc)
       sfile(WOSFL: rrn) sfile(LNSFL: lrrn) indds(ind);
 
@@ -61,6 +70,7 @@ dcl-s unfinished ind inz(*on);
 dcl-s message    varchar(76);
 dcl-s archived ind inz(*off);
 dcl-s failed     ind;
+dcl-s startFor   int(10) inz(0);
 
 result = user_signOn();
 if not result.ok;
@@ -70,6 +80,20 @@ ind.hidePrice = not user_can('money.price');
 ind.hideCost = not user_can('money.cost');
 ind.hideCredit = not user_can('money.credit');
 ind.hideBooks = not user_can('money.books');
+
+if %parms() >= 4;
+  startFor = newFor;
+  if result.ok;
+    addWork();
+  else;
+    failed = *on;
+  endif;
+  said = message;
+  ok = not failed;
+  exited = ind.exit;
+  *inlr = *on;
+  return;
+endif;
 loadList();
 
 dow not ind.exit;
@@ -256,6 +280,22 @@ dcl-proc addWork;
   ADUE = %char(%date(): *iso);
   AMSG = '';
   ind.bad = *off;
+  if startFor > 0;
+    result = item_get(startFor: item);
+    if result.ok and (item.type <> 'M' or item.active <> 'Y');
+      result.ok = *off;
+      result.message = 'Only an active item that is made here can have a '
+                     + 'work order.';
+    endif;
+    if not result.ok;
+      message = result.message;
+      failed = *on;
+      return;
+    endif;
+    ASKU = item.sku;
+    ANAME = item.name;
+    ind.bad(2) = *on;           // on to the quantity
+  endif;
 
   dow *on;
     exfmt ADPNL;

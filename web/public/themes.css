@@ -1,0 +1,52 @@
+/* The themes to choose from, with the colours of the ones in Halyard. Keel's own
+   colours are in style.css. Paper is always light, so these are for screens only. */
+@media screen {
+  [data-theme=light] {
+    color-scheme: light;
+    --page: #f7f8f8; --card: #ffffff; --field: #edf1f4; --line: #d3dadf; --hover: #edf1f4; --text: #1b2730; --soft: #5a6974;
+    --side: #eceff1; --side-text: #5a6974; --side-bright: #1b2730; --side-on: #dde2e6; --mark: #b94e12; --mark-text: #ffffff; --accent: #b94e12; --accent-text: #ffffff;
+    --bad: #b8322a; --bad-back: #f8ebea; --good: #1e7a4c; --good-back: #e9f2ed; --warn: #7a5600; --warn-back: #f2eee6;
+  }
+  [data-theme=dark] {
+    color-scheme: dark;
+    --page: #151b22; --card: #1f2831; --field: #18212a; --line: #2c3742; --hover: #252f39; --text: #e4e9ed; --soft: #93a1ad;
+    --side: #10151b; --side-text: #93a1ad; --side-bright: #e4e9ed; --side-on: #212932; --mark: #f08a4b; --mark-text: #1c120b; --accent: #f08a4b; --accent-text: #1c120b;
+    --bad: #f0776c; --bad-back: #343037; --good: #6cc79a; --good-back: #27383c; --warn: #ebcb6b; --warn-back: #333837;
+  }
+  [data-theme=slate] {
+    color-scheme: dark;
+    --page: #2b3444; --card: #364154; --field: #242c39; --line: #566479; --hover: #404c5f; --text: #e8edf5; --soft: #b3bfd0;
+    --side: #1d232e; --side-text: #b3bfd0; --side-bright: #e8edf5; --side-on: #3f4a5b; --mark: #a3c5fb; --mark-text: #13171f; --accent: #a3c5fb; --accent-text: #13171f;
+    --bad: #f9a49c; --bad-back: #403f4d; --good: #93dba8; --good-back: #35454e; --warn: #ebcb6b; --warn-back: #3e4348;
+  }
+  [data-theme=lagoon] {
+    color-scheme: dark;
+    --page: #1f3a40; --card: #29484f; --field: #1a3136; --line: #47696f; --hover: #325259; --text: #e4f1f2; --soft: #a9c4c8;
+    --side: #15272c; --side-text: #a9c4c8; --side-bright: #e4f1f2; --side-on: #334f54; --mark: #7fd6de; --mark-text: #0e1a1d; --accent: #7fd6de; --accent-text: #0e1a1d;
+    --bad: #f9a49c; --bad-back: #354549; --good: #93dba8; --good-back: #2b4a4a; --warn: #ebcb6b; --warn-back: #334944;
+  }
+  [data-theme=forest] {
+    color-scheme: dark;
+    --page: #26382f; --card: #31463b; --field: #202f27; --line: #506a5b; --hover: #3a5145; --text: #e8f0ea; --soft: #b0c4b7;
+    --side: #1a2620; --side-text: #b0c4b7; --side-bright: #e8f0ea; --side-on: #3a4f43; --mark: #8fdcb0; --mark-text: #111915; --accent: #8fdcb0; --accent-text: #111915;
+    --bad: #f9a49c; --bad-back: #3b433a; --good: #93dba8; --good-back: #31483b; --warn: #ebcb6b; --warn-back: #3a4735;
+  }
+  [data-theme=plum] {
+    color-scheme: dark;
+    --page: #352c42; --card: #423753; --field: #2d2537; --line: #62547a; --hover: #4c405f; --text: #eee9f5; --soft: #c0b4d0;
+    --side: #241e2d; --side-text: #c0b4d0; --side-bright: #eee9f5; --side-on: #493e5b; --mark: #cdb4fa; --mark-text: #18141e; --accent: #cdb4fa; --accent-text: #18141e;
+    --bad: #f9a49c; --bad-back: #49384b; --good: #93dba8; --good-back: #3e3e4c; --warn: #ebcb6b; --warn-back: #473c46;
+  }
+  [data-theme=mocha] {
+    color-scheme: dark;
+    --page: #3a322c; --card: #483e37; --field: #312a25; --line: #6a5d53; --hover: #52473f; --text: #f3ece5; --soft: #c9bbae;
+    --side: #27221e; --side-text: #c9bbae; --side-bright: #f3ece5; --side-on: #4f453e; --mark: #f2bd8f; --mark-text: #1a1614; --accent: #f2bd8f; --accent-text: #1a1614;
+    --bad: #f9a49c; --bad-back: #4d3d37; --good: #93dba8; --good-back: #434338; --warn: #ebcb6b; --warn-back: #4c4132;
+  }
+  [data-theme=graphite] {
+    color-scheme: dark;
+    --page: #3a3d42; --card: #474b51; --field: #313337; --line: #666b73; --hover: #50555b; --text: #f0f1f3; --soft: #c1c5cb;
+    --side: #27292d; --side-text: #c1c5cb; --side-bright: #f0f1f3; --side-on: #4d5157; --mark: #adcbfa; --mark-text: #1a1b1e; --accent: #adcbfa; --accent-text: #1a1b1e;
+    --bad: #f9a49c; --bad-back: #4d474b; --good: #93dba8; --good-back: #434d4c; --warn: #ebcb6b; --warn-back: #4c4b46;
+  }
+}

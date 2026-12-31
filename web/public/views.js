@@ -84,7 +84,7 @@ export const VIEWS = {
     search: ['what', 'ref', 'kind', 'movedby'], dates: ['date'], groups: ['sku', 'kind', 'date', 'movedby'],
     filters: [[{ id: 'in', label: 'Into stock', where: [['qty', 'gt', 0]] }, { id: 'out', label: 'Out of stock', where: [['qty', 'lt', 0]] }], ARCHIVED] },
 
-  orders: { title: 'Sales orders', right: 'orders', add: 'orders.add', sort: '-id',
+  orders: { title: 'Sales orders', right: 'orders', add: 'orders.add', newFor: 'custid', sort: '-id',
     fields: { id: number('Order'), custname: text('Customer', { pick: true }), custid: number('Customer no.'), date: date('Date'), ref: text('Their number'), total: number('Total', PRICE), status: choice('Status', ORDER), changedby: text('Changed by') },
     columns: ['id', 'date', ['custname', { wide: true }], 'ref', ['total', { format: 'money', sum: true }], ['status', { tag: { O: 'warn', H: 'bad', S: 'good', X: '' } }]],
     search: ['custname', 'id', 'ref', 'status'], dates: ['date'], groups: ['custname', 'status', 'date', 'changedby'],
@@ -102,7 +102,7 @@ export const VIEWS = {
     search: ['custname', 'id', 'orderid'], dates: ['date', 'due'], groups: ['custname', 'date', 'due', 'postedby'],
     filters: [[{ id: 'unpaid', label: 'Unpaid', where: [['unpaid', 'is', 'Y']] }, { id: 'paid', label: 'Paid', where: [['unpaid', 'is', 'N']] }], [{ id: 'late', label: 'Late', where: [['late', 'is', 1]] }], ARCHIVED] },
 
-  'purchase-orders': { title: 'Purchase orders', right: 'pos', add: 'pos.add', sort: '-id',
+  'purchase-orders': { title: 'Purchase orders', right: 'pos', add: 'pos.add', newFor: 'vendid', sort: '-id',
     fields: { id: number('Order'), vendname: text('Vendor', { pick: true }), vendid: number('Vendor no.'), date: date('Date'), ref: text('Their number'), total: number('Total', COST), status: choice('Status', PO), changedby: text('Changed by') },
     columns: ['id', 'date', ['vendname', { wide: true }], 'ref', ['total', { format: 'money', sum: true }], ['status', { tag: { O: 'warn', R: 'good', X: '' } }]],
     search: ['vendname', 'id', 'ref', 'status'], dates: ['date'], groups: ['vendname', 'status', 'date', 'changedby'],
@@ -120,7 +120,7 @@ export const VIEWS = {
     search: ['vendname', 'id', 'ref', 'poid'], dates: ['date', 'due'], groups: ['vendname', 'date', 'due', 'postedby'],
     filters: [[{ id: 'unpaid', label: 'Unpaid', where: [['unpaid', 'is', 'Y']] }, { id: 'paid', label: 'Paid', where: [['unpaid', 'is', 'N']] }], [{ id: 'late', label: 'Late', where: [['late', 'is', 1]] }], ARCHIVED] },
 
-  'work-orders': { title: 'Work orders', right: 'work', add: 'work.add', sort: '-id',
+  'work-orders': { title: 'Work orders', right: 'work', add: 'work.add', newFor: 'itemid', sort: '-id',
     fields: { id: number('Order'), what: text('Item'), sku: text('Item code'), itemid: number('Item no.'), name: text('Name'), qty: number('Quantity'), date: date('Due'), doneqty: number('Made'), cost: number('Cost of parts', COST), status: choice('Status', WORK), changedby: text('Changed by') },
     columns: ['id', 'sku', ['name', { wide: true }], ['qty', { format: 'qty', sum: true }], 'date', ['doneqty', { format: 'qty', sum: true }], ['cost', { format: 'money', sum: true }], ['status', { tag: { O: 'warn', I: 'warn', D: 'good', X: '' } }]],
     search: ['what', 'id', 'status'], dates: ['date'], groups: ['sku', 'status', 'date', 'changedby'],

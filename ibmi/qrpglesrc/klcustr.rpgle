@@ -14,6 +14,13 @@ dcl-f KLCUSTD workstn extdesc('KLCUSTD') extfile(*extdesc)
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLCUST_H
 
+dcl-pr newOrder extpgm('KLORDRR');
+  newFor  int(10) const;
+  message varchar(76);
+  ok      ind;
+  exited  ind;
+end-pr;
+
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   add       ind pos(6);
@@ -156,7 +163,7 @@ dcl-proc loadList;
 end-proc;
 
 // ---------------------------------------------------------------
-// Mark options that are not 2 or 5.  Nothing runs if any is wrong
+// Mark options that are not listed.  Nothing runs if any is wrong
 // ---------------------------------------------------------------
 dcl-proc optionsAreValid;
   dcl-pi *n ind end-pi;
@@ -165,7 +172,7 @@ dcl-proc optionsAreValid;
   for rrn = 1 to rowCount;
     chain rrn CUSFL;
     ind.badOption = not (SOPT = '' or SOPT = '1' or SOPT = '3'
-                         or SOPT = '2' or SOPT = '5');
+                         or SOPT = '2' or SOPT = '5' or SOPT = '6');
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -206,6 +213,8 @@ dcl-proc processOptions;
       showNotes('customers': SID: ind.exit);
     elseif SOPT = '3';
       archiveOne('customers': SID);
+    elseif SOPT = '6';
+      startNew(SID);
     elseif SOPT = '2';
       showCustomer('C': SID);
     else;
@@ -222,6 +231,19 @@ dcl-proc processOptions;
   if didOne;
     loadList();
   endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// A new sales order, with the customer filled in
+// ---------------------------------------------------------------
+dcl-proc startNew;
+  dcl-pi *n;
+    id int(10) const;
+  end-pi;
+  dcl-s ok ind;
+
+  newOrder(id: message: ok: ind.exit);
+  failed = not ok;
 end-proc;
 
 // ---------------------------------------------------------------

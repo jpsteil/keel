@@ -689,7 +689,7 @@ async function settings(admin) {
 
 async function tests() {
   // Without signing in
-  for (const where of ['/', '/app.js', '/ui.js', '/shell.js', '/list.js', '/views.js', '/style.css', '/keel.svg']) ok(`file ${where}`, (await fetch(base + where)).status === 200);
+  for (const where of ['/', '/app.js', '/ui.js', '/shell.js', '/list.js', '/views.js', '/style.css', '/themes.css', '/theme.js', '/keel.svg']) ok(`file ${where}`, (await fetch(base + where)).status === 200);
   ok('no other files', (await fetch(`${base}/../server.js`)).status === 404 && (await fetch(`${base}/%2e%2e/auth.js`)).status === 404);
   ok('needs signing in', (await call({}, 'GET', '/api/customers')).status === 401);
   ok('made-up token refused', (await call({ Authorization: `Bearer keel_${'0'.repeat(64)}` }, 'GET', '/api/customers')).status === 401);

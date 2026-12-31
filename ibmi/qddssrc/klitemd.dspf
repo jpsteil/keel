@@ -39,6 +39,8 @@
      A                                      ay 6=Receive 7=Count 8=Movements 9=-
      A                                      Parts'
      A                                      COLOR(BLU)
+     A                                  6  5'W=New work order'
+     A                                      COLOR(BLU)
      A                                  7  2'Opt'
      A                                      COLOR(WHT)
      A                                  7  6'Item'

@@ -527,7 +527,16 @@ export async function listPage(name) {
     pager.replaceChildren(...(grouped ? [h('span', {}, `${total} in ${lines.length} ${lines.length === 1 ? 'group' : 'groups'}`)]
       : [h('span', {}, total ? `${search.skip + 1}–${search.skip + lines.length} of ${total}` : '0'), step(-PAGE, 'The page before', 'left'), step(PAGE, 'The next page', 'right')]));
   }
+  // New from the orders of one customer is an order for that customer
+  const add = view.add && can(view.add) && (!view.mainOnly || me.company.main) && link('New', `#/${name}/new`, true);
+  const aim = () => {
+    const party = search.facets.filter((x) => x.type === 'field' && x.name === view.newFor && x.how === 'is');
+    const one = party.length === 1 && party[0].values.length === 1 && party[0].values[0].value;
+    if (add) add.setAttribute('href', `#/${name}/new${one ? `?${new URLSearchParams({ [view.newFor]: one })}` : ''}`);
+  };
+  aim();
   function changed() {
+    aim();
     const query = search.write();
     stay(`#/${name}${query ? `?${query}` : ''}`);
     load().catch((error) => { if (!signal.aborted) oops(error); });
@@ -537,7 +546,7 @@ export async function listPage(name) {
   await load();
   if (signal.aborted) return;
   show(view.title, {
-    left: view.add && can(view.add) && (!view.mainOnly || me.company.main) && link('New', `#/${name}/new`, true),
+    left: add,
     menu: h('button', { type: 'button', 'data-closes': true, onclick: exportAll }, 'Export all of these'),
     center: finder, right: pager,
   }, picked, box);

@@ -17,6 +17,13 @@ dcl-pr partsList extpgm('KLBOMR');
   itemid int(10) const;
 end-pr;
 
+dcl-pr newWork extpgm('KLWORKR');
+  newFor  int(10) const;
+  message varchar(76);
+  ok      ind;
+  exited  ind;
+end-pr;
+
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
   addNew    ind pos(6);
@@ -171,7 +178,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ITSFL;
-    ind.badOption = (%check(' 12356789': SOPT) > 0);
+    ind.badOption = (%check(' 12356789Ww': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -221,6 +228,8 @@ dcl-proc processOptions;
         changeStock('A': SID);
       when SOPT = '8';
         showMoves(SID);
+      when SOPT = 'W' or SOPT = 'w';
+        startNew(SID);
       other;
         partsList(SID);
     endsl;
@@ -235,6 +244,19 @@ dcl-proc processOptions;
   if didOne;
     loadList();
   endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// A new work order, with the item filled in
+// ---------------------------------------------------------------
+dcl-proc startNew;
+  dcl-pi *n;
+    id int(10) const;
+  end-pi;
+  dcl-s ok ind;
+
+  newWork(id: message: ok: ind.exit);
+  failed = not ok;
 end-proc;
 
 // ---------------------------------------------------------------

@@ -159,17 +159,25 @@ recordPage('items', {
 
 // ---- Sales and purchase orders ----------------------------------
 
+// Who or what a new one is for, when the address says so. If it can't be
+// used, such as one that was archived, the field is just left to fill in
+async function wanted(path, id) {
+  if (!/^\d+$/.test(id || '')) return null;
+  const record = await get(`${path}/${id}`).catch(() => null);
+  return record?.active === 'Y' ? record : null;
+}
+
 // Both have the same form, with other words
 function orderPages(name, o) {
   const amount = (list) => money(list.reduce((sum, l) => sum + Math.round((Number(l.qty) || 0) * (Number(l[o.price]) || 0) * 100) / 100, 0));
-  const editor = (order) => {
+  const editor = (order, party) => {
     const lines = lineEditor([
       { name: 'sku', label: 'Item', from: 'item', fill: (item, set) => set(o.price, String(item[o.price])) },
       { name: 'qty', label: 'Quantity' }, { name: o.price, label: o.priceLabel }], order ? order.lines : [], { total: amount, least: order ? order.lines.length + 1 : 3 });
     return {
       lines, isNew: !order,
       fields: [{ name: o.party, label: o.partyLabel, type: 'pick', from: o.from }, dateField(), { name: 'ref', label: 'Their order number', max: 20 }],
-      values: order ? { ...order, [o.party]: { id: order[o.party], text: order[o.partyName] } } : {},
+      values: order ? { ...order, [o.party]: { id: order[o.party], text: order[o.partyName] } } : party ? { [o.party]: { id: party.id, text: party.name } } : {},
       save: async (values) => {
         const body = { ...values, lines: lines.read() };
         const saved = order ? await put(`/${name}/${order.id}`, { ...body, changed: order.changed }) : await post(`/${name}`, body);
@@ -178,8 +186,8 @@ function orderPages(name, o) {
       },
     };
   };
-  pages[`${name}/new`] = async () => {
-    const edit = editor(null);
+  pages[`${name}/new`] = async (_, query) => {
+    const edit = editor(null, await wanted(`/${o.partyPage}`, query[o.party]));
     sheet('New', { kind: o.kind, heading: `New ${o.kind.toLowerCase()}`, stages: o.stages, stage: 'O', rare: 'HX', edit, tabs: [['Order lines', edit.lines.node]] });
   };
   pages[`${name}/one`] = async ([id]) => {
@@ -344,17 +352,20 @@ agedPage('payables', 'What we owe', 'Vendor', 'bills', 'vendid');
 
 // ---- Work orders ------------------------------------------------
 
-pages['work-orders/new'] = async () => sheet('New', {
-  kind: 'Work order', heading: 'New work order', stages: WORK, stage: 'O', rare: 'X', edit: {
-    isNew: true, fields: [{ name: 'item', label: 'Item to make', type: 'pick', from: 'made' }, { name: 'qty', label: 'Quantity', type: 'number' }, dateField('Due')],
-    save: async (v) => {
-      const sku = document.querySelector('[name=item]').value.trim();
-      const made = await post('/work-orders', { sku, qty: v.qty, date: v.date });
-      say(`Work order ${made.id} was added.`);
-      go(`#/work-orders/${made.id}`);
+pages['work-orders/new'] = async (_, query) => {
+  const made = await wanted('/items', query.itemid);
+  sheet('New', {
+    kind: 'Work order', heading: 'New work order', stages: WORK, stage: 'O', rare: 'X', edit: {
+      isNew: true, values: made?.type === 'M' ? { item: { id: made.sku, text: made.sku } } : {}, fields: [{ name: 'item', label: 'Item to make', type: 'pick', from: 'made' }, { name: 'qty', label: 'Quantity', type: 'number' }, dateField('Due')],
+      save: async (v) => {
+        const sku = document.querySelector('[name=item]').value.trim();
+        const order = await post('/work-orders', { sku, qty: v.qty, date: v.date });
+        say(`Work order ${order.id} was added.`);
+        go(`#/work-orders/${order.id}`);
+      },
     },
-  },
-});
+  });
+};
 pages['work-orders/one'] = async ([id]) => {
   const w = await get(`/work-orders/${id}`);
   const step = (title, about, name, fields, button, done) => () => dialog(title, {

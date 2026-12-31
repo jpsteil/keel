@@ -91,7 +91,21 @@ function bar(name) {
       me.companies.length > 1 ? dropdown([me.company.name || 'Company', icon('down')], () => me.companies.map((c) => h('button', {
         type: 'button', 'data-closes': true, class: c.id === me.company.id ? 'on' : undefined, onclick: () => enter(c.id) }, c.name)), { name: 'Change company', cls: 'company' })
         : me.company.name && h('span', { class: 'company' }, me.company.name),
-      dropdown([icon('user'), h('span', {}, me.name)], () => [h('a', { href: '#/account' }, 'My account'), h('button', { type: 'button', 'data-closes': true, onclick: () => page.signOut() }, 'Sign out')], { name: `Signed in as ${me.name}` })));
+      dropdown([icon('user'), h('span', {}, me.name)], () => [h('a', { href: '#/account' }, 'My account'), h('button', { type: 'button', 'data-closes': true, onclick: chooseTheme }, 'Theme'), h('button', { type: 'button', 'data-closes': true, onclick: () => page.signOut() }, 'Sign out')], { name: `Signed in as ${me.name}` })));
+}
+
+// Kept in this browser, and put on at once. See theme.js
+function chooseTheme() {
+  const { names, chosen, wear } = window.keelTheme;
+  const sample = (id) => h('span', { class: 'sample', 'aria-hidden': 'true' },
+    (id === 'system' ? ['light', 'dark'] : [id]).map((one) => h('span', { 'data-theme': one }, h('i'))));
+  const box = h('dialog', { class: 'wide', 'aria-label': 'Theme', onclose: () => box.remove() },
+    h('h2', {}, 'Theme'), h('p', { class: 'muted' }, 'For you in this browser only.'),
+    h('fieldset', { class: 'themes', 'aria-label': 'Theme' }, Object.entries(names).map(([id, name]) => h('label', {}, sample(id),
+      h('span', {}, h('input', { type: 'radio', name: 'theme', value: id, checked: id === chosen(), autofocus: id === chosen(), onchange: () => wear(id) }), name)))),
+    h('div', { class: 'buttons' }, h('button', { type: 'button', class: 'main', onclick: () => box.close() }, 'Done')));
+  document.body.append(box);
+  box.showModal();
 }
 
 bell.enter = (company) => enter(company);

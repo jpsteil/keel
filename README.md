@@ -63,6 +63,8 @@ Service program KLACCTS holds the rules for accounts, journal entries and balanc
 - KLBILLS: bills and paying them (KLBILLR), and what we owe by age (KLOWER). There is one bill for each receipt, entered from KLRCPTR. It clears account 2200. Where the bill's goods differ from the order's costs, the difference goes to 5100, and freight goes to 6400, so neither changes what the stock is worth.
 - KLWORKS: parts lists (KLBOMR) and work orders (KLWORKR). All of an order's parts are issued together, and their cost goes to the items made.
 
+An order can be started from who or what it is for, and then has that filled in. On 5250 it is option 6 on the customers and vendors, and option W on the items for a work order. On the web it is New on the list of one customer's, vendor's or item's orders.
+
 KLPICKR is the F4 window for customers and items that these screens share.
 
 ## Web page and REST API
@@ -77,6 +79,8 @@ It listens on 127.0.0.1 port 8410 inside IBM i only, because it has no encryptio
     ssh -N -L 8410:127.0.0.1:8410 -p 2222 YOUR_USER@pub400.com
 
 Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts: have a job schedule entry run `sh keel.sh start` if your system lets you add one. It does nothing if Keel is running already.
+
+Click your name and choose Theme for other colours: Keel's own, or the ones Halyard has. The choice is kept in the browser. The colours are in `web/public/themes.css`.
 
 The page opens on its apps: Sales, Purchasing, Inventory, Manufacturing, Accounting and Settings. Each has its menus along the top. All lists work the same way, and so do all forms:
 

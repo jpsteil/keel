@@ -5,6 +5,15 @@
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
 
+// With no parameters this starts at the list.  Given a vendor,
+// it only adds one for it, and says how that went
+dcl-pi *n;
+  newFor int(10) const options(*nopass);
+  said   varchar(76) options(*nopass);
+  ok     ind options(*nopass);
+  exited ind options(*nopass);
+end-pi;
+
 dcl-f KLPURD workstn extdesc('KLPURD') extfile(*extdesc)
       sfile(ORSFL: rrn) sfile(LNSFL: lrrn) sfile(SHSFL: hrrn) indds(ind);
 
@@ -75,6 +84,7 @@ dcl-s only      char(1) inz(' ');
 dcl-s message   varchar(76);
 dcl-s archived ind inz(*off);
 dcl-s failed    ind;
+dcl-s startFor  int(10) inz(0);
 
 result = user_signOn();
 if not result.ok;
@@ -84,6 +94,20 @@ ind.hidePrice = not user_can('money.price');
 ind.hideCost = not user_can('money.cost');
 ind.hideCredit = not user_can('money.credit');
 ind.hideBooks = not user_can('money.books');
+
+if %parms() >= 4;
+  startFor = newFor;
+  if result.ok;
+    showOrder('A': 0);
+  else;
+    failed = *on;
+  endif;
+  said = message;
+  ok = not failed;
+  exited = ind.exit;
+  *inlr = *on;
+  return;
+endif;
 loadList();
 
 dow not ind.exit;
@@ -307,6 +331,14 @@ dcl-proc showOrder;
   PINFO = '';
   if mode = 'A';
     order.orderdate = %date();
+    if startFor > 0;
+      order.vendid = startFor;
+      result = po_check(order: lines: lineCount);       // for the name
+      if result.field = 'vendid';
+        fail(result.message);
+        return;
+      endif;
+    endif;
   else;
     result = po_get(id: order: lines: lineCount);
     if not result.ok;
