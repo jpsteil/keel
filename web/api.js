@@ -6,6 +6,7 @@ const db = require('./db');
 const auth = require('./auth');
 const { Problem } = require('./problem');
 const { text, number, date, lines, list, check, isDate } = require('./check');
+const { listing, QUERY } = require('./lists');
 
 const MOST = 500;
 const routes = [];
@@ -15,6 +16,7 @@ const routes = [];
 //        in, or NOBODY for signing in. It has to be said, so that none is
 //        open by mistake
 // hide:  the amounts in it, and the right to see each
+// longest: how long an option may be, if more than 40
 // browser: only for a signed-in browser, not for a token
 const NOBODY = 'nobody';
 const ANYONE = '';
@@ -779,6 +781,62 @@ route('PUT', '/users/:id', 'Change a Keel user. Send every field', { needs: 'adm
 route('POST', '/users/:id/code', 'Make a one-time code for setting a web password', { needs: 'admin', made: true },
   async ({ user, params }) => ({ code: (await change(user, 'user.code', { id: +params.id })).message }));
 
+// ---- Lists to search, for the web page --------------------------
+
+const sum = { type: 'number', sum: true };
+const flag = (sql) => ({ type: 'text', sql: `CASE WHEN ${sql} THEN 'Y' ELSE 'N' END` });
+const words = (names) => Object.fromEntries(names.split(' ').map((name) => [name, 'text']));
+const numbers = (names) => Object.fromEntries(names.split(' ').map((name) => [name, 'number']));
+const WHO = 'ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED';
+const CONTACT_WORDS = words('name contact phone email address city region postcode active changedby');
+
+const LISTS = {
+  customers: { needs: 'customers.see', hide: HIDE.customer, sort: 'name', sql: `SELECT ${CONTACT_COLUMNS}, CREDITLIM, TAXRATE, ${WHO} FROM KLCUST`,
+    fields: { id: 'number', ...CONTACT_WORDS, ...numbers('creditlim taxrate') } },
+  vendors: { needs: 'vendors.see', sort: 'name', sql: `SELECT ${CONTACT_COLUMNS}, TERMS, ${WHO} FROM KLVEND`,
+    fields: { id: 'number', ...CONTACT_WORDS, terms: 'number' } },
+  items: { needs: 'items.see', hide: HIDE.item, sort: 'sku',
+    sql: `SELECT T.*, CASE WHEN Z.ITEMID IS NULL THEN 'N' ELSE 'Y' END AS STOCKED FROM (${ITEM}) T LEFT JOIN KLSTOCK Z ON Z.ITEMID = T.ID`,
+    fields: { id: 'number', ...words('sku name unit type active changedby'), ...numbers('price reorder onhand cost'), value: sum,
+      what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" }, low: { ...flag("X.ACTIVE = 'Y' AND X.STOCKED = 'Y' AND X.ONHAND <= X.REORDER"), show: true } } },
+  movements: { needs: 'items.see', hide: HIDE.item, sort: '-date',
+    sql: `SELECT M.ID, M.ITEMID, I.SKU, I.NAME, CHAR(M.MOVEDATE, ISO) AS DATE, M.KIND, M.QTY, M.VALUE, M.REF, COALESCE(M.ENTRYID, 0) AS ENTRYID, M.ACTIVE, M.MOVEDBY
+      FROM KLMOVE M JOIN KLITEM I ON I.ID = M.ITEMID`,
+    fields: { ...numbers('id itemid entryid'), ...words('sku name kind ref active movedby'), date: 'date', qty: sum, value: sum, what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" } } },
+  orders: { needs: 'orders.see', hide: HIDE.sale, sort: '-id', sql: ORDER,
+    fields: { ...numbers('id custid'), ...words('custname ref status active changedby'), date: 'date', total: sum } },
+  shipments: { needs: 'shipments.see', hide: HIDE.sale, sort: '-id', sql: SHIP,
+    fields: { ...numbers('id orderid custid invoiceid'), ...words('custname carrier tracking active shippedby'), date: 'date', freight: sum, invoiced: flag('X.INVOICEID > 0') } },
+  invoices: { needs: 'invoices.see', hide: HIDE.sale, sort: '-id', sql: INVOICE,
+    fields: { ...numbers('id custid shipid orderid entryid late'), ...words('custname active postedby'), date: 'date', due: 'date', goods: sum, freight: sum, tax: sum, total: sum, paid: sum, credited: sum, owed: sum,
+      unpaid: flag('X.OWED > 0') } },
+  'purchase-orders': { needs: 'pos.see', hide: HIDE.buy, sort: '-id', sql: PO,
+    fields: { ...numbers('id vendid'), ...words('vendname ref status active changedby'), date: 'date', total: sum } },
+  receipts: { needs: 'receipts.see', hide: HIDE.buy, sort: '-id', sql: RECEIPT,
+    fields: { ...numbers('id poid vendid billid'), ...words('vendname ref active receivedby'), date: 'date', goods: sum, billed: flag('X.BILLID > 0') } },
+  bills: { needs: 'bills.see', hide: HIDE.buy, sort: '-id', sql: BILL,
+    fields: { ...numbers('id vendid rcptid poid entryid late'), ...words('vendname ref active postedby'), date: 'date', due: 'date', goods: sum, freight: sum, total: sum, paid: sum, owed: sum, unpaid: flag('X.OWED > 0') } },
+  'work-orders': { needs: 'work.see', hide: HIDE.work, sort: '-id', sql: WORK,
+    fields: { ...numbers('id itemid'), ...words('sku name status active changedby'), date: 'date', qty: sum, doneqty: sum, cost: sum,
+      what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" }, late: flag("X.STATUS IN ('O', 'I') AND X.DATE < CHAR(CURRENT DATE, ISO)") } },
+  accounts: { needs: 'accounts.see', key: 'acctno', sort: 'acctno', sql: ACCOUNT,
+    fields: { acctno: 'number', ...words('name type active changedby'), what: { type: 'text', sql: "CHAR(X.ACCTNO) CONCAT ' ' CONCAT X.NAME" } } },
+  entries: { needs: 'entries.see', hide: HIDE.entry, sort: '-id', sql: ENTRY,
+    fields: { ...numbers('id reverses reversedby'), ...words('descr source active postedby'), date: 'date', total: sum,
+      reversed: { type: 'text', sql: "CASE WHEN X.REVERSEDBY > 0 THEN 'Y' WHEN X.REVERSES > 0 THEN 'R' ELSE 'N' END" },
+      account: { type: 'number', match: (n) => `X.ID IN (SELECT Z.ENTRYID FROM KLLINE Z WHERE Z.ACCTNO = ${n})` } } },
+  users: { needs: 'admin', sort: 'username', archived: false,
+    sql: `SELECT U.ID, U.USERNAME, U.NAME, COALESCE(U.IBMIUSER, '') AS IBMIUSER, U.ACTIVE, CASE WHEN P.PWHASH <> '' THEN 'Y' ELSE 'N' END AS WEB,
+        COALESCE((SELECT LISTAGG(R.NAME, ', ') WITHIN GROUP (ORDER BY R.NAME) FROM KLUSERRL Z JOIN KLROLE R ON R.ID = Z.ROLEID WHERE Z.USERID = U.ID), '') AS ROLENAMES
+      FROM KLUSER U LEFT JOIN KLWEBPW P ON P.USERID = U.ID`,
+    fields: { id: 'number', ...words('username name ibmiuser active web rolenames') } },
+  roles: { needs: 'admin', sort: 'name', archived: false, sql: ROLE, fields: { id: 'number', ...words('name about isadmin active') } },
+};
+for (const [name, { needs, hide = {}, ...one }] of Object.entries(LISTS)) {
+  route('GET', `/lists/${name}`, `Search, sort and group ${name.replace('-', ' ')}, a page at a time`, { needs, hide, query: QUERY, longest: 4000 },
+    ({ query, gone }) => listing(read, one, query, gone));
+}
+
 // ---- What there is, as OpenAPI ----------------------------------
 
 // What the fields mean, where the name alone doesn't say
@@ -882,13 +940,13 @@ async function performHere(route, user, path, query, body) {
   mustBeAllowed(route, user);
   for (const name of Object.keys(query)) {
     if (!Object.hasOwn(route.query, name)) throw new Problem(422, `There is no option called ${name.slice(0, 40)}.`);
-    if (query[name].length > 40) throw new Problem(422, 'Search for something shorter.', name);
+    if (query[name].length > (route.longest || 40)) throw new Problem(422, 'Search for something shorter.', name);
   }
   const gone = new Set(Object.keys(route.hide).filter((name) => !user.rights.has(route.hide[name])));
   const clean = check(route.body || {}, body);
   if (gone.size) refuseHidden(body, gone);
-  const out = await route.run({ user, query, params: route.pattern.exec(path).groups || {}, body: clean });
+  const out = await route.run({ user, gone, query, params: route.pattern.exec(path).groups || {}, body: clean });
   return gone.size ? withoutHidden(out, gone) : out;
 }
 
-module.exports = { routes, ARCHIVES, describe, schema, mustBeAllowed, perform };
+module.exports = { routes, LISTS, ARCHIVES, describe, schema, mustBeAllowed, perform };

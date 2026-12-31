@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const db = require('../db');
-const { routes } = require('../api');
+const { routes, LISTS } = require('../api');
 
 const PORT = 8411;
 const base = `http://127.0.0.1:${PORT}`;
@@ -78,6 +78,63 @@ async function main() {
   console.log(`${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
+
+// The lists of the web page: all that views.js offers works, and nobody can
+// find out an amount they may not see by searching for it
+async function lists(admin, looker, amountsIn) {
+  const { VIEWS } = await import('../public/views.js');
+  const ask = (who, name, query = {}) => call(who, 'GET', `/api/lists/${name}?${new URLSearchParams(Object.entries(query).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))}`);
+  ok('a view for every list', Object.keys(VIEWS).sort().join() === Object.keys(LISTS).sort().join());
+  for (const [name, view] of Object.entries(VIEWS)) {
+    const whole = (await ask(admin, name)).body;
+    ok(`list ${name}`, whole.count >= 0 && whole.rows.length <= 80 && whole.rows.length === Math.min(80, whole.count), whole);
+    const first = whole.rows[0] || {};
+    const columns = view.columns.map((c) => (Array.isArray(c) ? c[0] : c));
+    ok(`columns of ${name}`, !whole.count || columns.every((c) => first[c] !== undefined), columns.filter((c) => first[c] === undefined));
+    for (const [field, f] of Object.entries(view.fields)) {
+      const value = { text: 'a', number: 1, date: me(), choice: Object.keys(f.options || {})[0] }[f.type];
+      const good = await ask(admin, name, { where: [[[field, 'is', value]]], ...(!f.only && { sort: `-${field}` }) });
+      ok(`${name} by ${field}`, good.status === 200, good.body);
+      const hidden = Object.hasOwn(LISTS[name].hide || {}, field);
+      ok(`${name}.${field} says who may see it`, hidden === Boolean(f.needs) && (!hidden || LISTS[name].hide[field] === f.needs), f.needs);
+      if (!hidden) continue;
+      for (const query of [{ where: [[[field, 'gt', 1]]] }, { sort: field }, { group: field }, { where: [[[view.search[0], 'has', 'a'], [field, 'is', 1]]] }]) {
+        const got = await ask(looker, name, query);
+        ok(`hidden ${name}.${field} ${Object.keys(query)}`, got.status === 403, got.body);
+      }
+    }
+    if (!LISTS[name].needs.includes('admin')) {
+      const seen = await ask(looker, name);
+      ok(`no amounts in list ${name}`, seen.status === 200 && seen.body.count >= 0 && seen.body.rows.length === Math.min(80, seen.body.count) && amountsIn(seen.body).length === 0 && Object.keys(seen.body.sums).every((k) => !LISTS[name].hide?.[k]), seen.body.sums);
+      const some = await ask(looker, name, { group: view.groups[0] });
+      ok(`no amounts in groups of ${name}`, some.status === 200 && amountsIn(some.body).length === 0, some.body);
+    }
+    for (const filter of view.filters.flat()) ok(`${name}: ${filter.label}`, (await ask(admin, name, { where: [filter.where] })).status === 200);
+    for (const group of view.groups.flatMap((g) => (view.fields[g].type === 'date' ? ['year', 'quarter', 'month', 'day'].map((part) => `${g}:${part}`) : [g]))) {
+      const { groups } = (await ask(admin, name, { group })).body;
+      ok(`${name} grouped by ${group}`, groups && (groups.length === 500 || groups.reduce((sum, g) => sum + g.count, 0) === whole.count), groups);
+      if (groups?.length) ok(`one group of ${group}`, (await ask(admin, name, { where: groups[0].where })).body.count === groups[0].count, groups[0]);
+    }
+  }
+  // Pages, totals and order
+  const all = (await ask(admin, 'orders', { most: '500' })).body;
+  const second = (await ask(admin, 'orders', { most: '3', skip: '3' })).body;
+  ok('second page', second.rows.map((o) => o.id).join() === all.rows.slice(3, 6).map((o) => o.id).join() && second.count === all.count);
+  if (all.count <= 500) ok('sum of all', Math.abs(all.sums.total - all.rows.reduce((sum, o) => sum + o.total, 0)) < 0.005, all.sums);
+  const byTotal = (await ask(admin, 'orders', { sort: '-total' })).body.rows.map((o) => o.total);
+  ok('sorted by total', byTotal.every((n, i) => !i || n <= byTotal[i - 1]));
+  const count = async (where) => (await ask(admin, 'orders', { where })).body.count;
+  ok('any and all', await count([[['status', 'is', 'S'], ['status', 'is', 'X']]]) === await count([[['status', 'is', 'S']]]) + await count([[['status', 'is', 'X']]]) && await count([[['status', 'is', 'S']], [['status', 'is', 'X']]]) === 0);
+  ok('archived only when asked', all.rows.every((o) => o.active === 'Y') && (await ask(admin, 'orders', { where: [[['active', 'is', 'N']]] })).body.rows.every((o) => o.active === 'N'));
+  // What is typed is only ever looked for
+  ok('no SQL in a value', await count([[['custname', 'has', "' OR 1=1 --"]]]) === 0 && await count([[['custname', 'has', '%']]]) === 0);
+  for (const where of ['x', '{}', '[1]', '[[]]', '[[["id"]]]', [[['id', 'is', '1 OR 1=1']]], [[['id', '= 1 OR', 1]]], [[['nope', 'is', 1]]], [[['constructor', 'is', 1]]], [[['status', 'is', 5]]], [[['date', 'in', "2026' OR '1"]]], [[['date', 'in', '2026-13']]], [[['status', 'constructor', 'S']]],
+    [Array(41).fill(['id', 'is', 1])]]) {
+    ok(`refused: ${JSON.stringify(where).slice(0, 50)}`, (await ask(admin, 'orders', { where })).status === 422);
+  }
+  for (const query of [{ sort: 'id; DROP' }, { sort: 'X.ID' }, { group: 'date:week' }, { group: 'id:month' }, { most: '501' }, { most: '-1' }, { skip: 'x' }, { nope: '1' }]) ok(`refused: ${JSON.stringify(query)}`, (await ask(admin, 'orders', query)).status === 422);
+}
+const me = () => new Date().toISOString().slice(0, 10);
 
 // The MCP server, spoken to the way both new and older clients do
 async function mcp(admin, viewer, tokens, day, vendor, lamp) {
@@ -258,6 +315,7 @@ async function access(admin, day, vendor, lamp) {
     }
   }
   ok('no amounts in movements', amountsIn((await call(L, 'GET', `/api/items/${lamp.id}/movements`)).body).length === 0);
+  await lists(A, L, amountsIn);
   for (const name of ['receivables', 'payables', 'balances', 'users', 'roles', 'rights']) ok(`${name} refused`, (await call(L, 'GET', `/api/${name}`)).status === 403);
 
   // Purchasing: one works orders, another can also make items. Rights add up
@@ -483,7 +541,7 @@ async function settings(admin) {
 
 async function tests() {
   // Without signing in
-  for (const where of ['/', '/app.js', '/style.css', '/keel.svg']) ok(`file ${where}`, (await fetch(base + where)).status === 200);
+  for (const where of ['/', '/app.js', '/ui.js', '/shell.js', '/list.js', '/views.js', '/style.css', '/keel.svg']) ok(`file ${where}`, (await fetch(base + where)).status === 200);
   ok('no other files', (await fetch(`${base}/../server.js`)).status === 404 && (await fetch(`${base}/%2e%2e/auth.js`)).status === 404);
   ok('needs signing in', (await call({}, 'GET', '/api/customers')).status === 401);
   ok('made-up token refused', (await call({ Authorization: `Bearer keel_${'0'.repeat(64)}` }, 'GET', '/api/customers')).status === 401);
