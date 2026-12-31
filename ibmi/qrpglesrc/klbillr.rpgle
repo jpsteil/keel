@@ -3,14 +3,14 @@
 // entered from KLRCPTR.  The rules and the data are in service program
 // KLBILLS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLBILLD workstn extdesc('KEEL/KLBILLD') extfile(*extdesc)
+dcl-f KLBILLD workstn extdesc('KLBILLD') extfile(*extdesc)
       sfile(IVSFL: rrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLBILL_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLBILL_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);

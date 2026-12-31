@@ -2,14 +2,14 @@
 // Keel: invoices and payments on a 5250 screen.  Shipments are invoiced
 // from KLSHIPR.  The rules and the data are in service program KLINVS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLINVD workstn extdesc('KEEL/KLINVD') extfile(*extdesc)
+dcl-f KLINVD workstn extdesc('KLINVD') extfile(*extdesc)
       sfile(IVSFL: rrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLINV_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLINV_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);

@@ -3,15 +3,15 @@
 // V=vendors, I=items, M=items made here.  Search is what was typed so
 // far.  Id comes back as 0 if nothing was chosen.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLPICKD workstn extdesc('KEEL/KLPICKD') extfile(*extdesc)
+dcl-f KLPICKD workstn extdesc('KLPICKD') extfile(*extdesc)
       sfile(PKSFL: rrn) indds(ind) usropn;
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLCUST_H
-/copy KEEL/QRPGLESRC,KLVEND_H
-/copy KEEL/QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLCUST_H
+/copy QRPGLESRC,KLVEND_H
+/copy QRPGLESRC,KLITEM_H
 
 dcl-pi *n;
   kind   char(1) const;

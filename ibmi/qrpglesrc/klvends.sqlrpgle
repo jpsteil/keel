@@ -3,9 +3,9 @@
 // web and MCP can all use the same rules.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLVEND_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLVEND_H
 
 dcl-ds rec likeds(vendor_t);
 dcl-s  wanted varchar(40);
@@ -30,7 +30,7 @@ dcl-proc vend_get export;
   exec sql select id, name, contact, phone, email, address, city, region,
                   postcode, terms, active, changed, changedby
              into :rec
-             from keel.klvend
+             from klvend
             where id = :rec.id;
   if sqlcode = 100;
     return problem('': 'There is no vendor ' + %char(id) + '.');
@@ -73,7 +73,7 @@ dcl-proc vend_save export;
 
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
-      insert into keel.klvend
+      insert into klvend
              (name, contact, phone, email, address, city, region,
               postcode, terms, active, changedby)
       values (:rec.name, :rec.contact, :rec.phone, :rec.email,
@@ -81,7 +81,7 @@ dcl-proc vend_save export;
               :rec.terms, :rec.active,
               :rec.changedby));
   else;
-    exec sql update keel.klvend
+    exec sql update klvend
                 set name = :rec.name, contact = :rec.contact,
                     phone = :rec.phone, email = :rec.email,
                     address = :rec.address, city = :rec.city,
@@ -136,7 +136,7 @@ dcl-proc vend_listOpen export;
   exec sql declare vendlist cursor for
     select id, name, contact, phone, email, address, city, region,
            postcode, terms, active, changed, changedby
-      from keel.klvend
+      from klvend
      where :wanted = '' or locate(upper(:wanted), upper(name)) > 0
      order by upper(name), id
      for read only;
@@ -166,4 +166,4 @@ dcl-proc vend_listClose export;
   exec sql close vendlist;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C

@@ -2,16 +2,16 @@
 // Keel: items and stock on a 5250 screen.  Only the screens are here:
 // the rules and the data are in service program KLITEMS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLITEMD workstn extdesc('KEEL/KLITEMD') extfile(*extdesc)
+dcl-f KLITEMD workstn extdesc('KLITEMD') extfile(*extdesc)
       sfile(ITSFL: rrn) sfile(MVSFL: mrrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLITEM_H
 
-dcl-pr partsList extpgm('KEEL/KLBOMR');
+dcl-pr partsList extpgm('KLBOMR');
   itemid int(10) const;
 end-pr;
 

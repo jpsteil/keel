@@ -3,15 +3,15 @@
 // received from KLPURR.  The rules and the data are in service programs
 // KLPURS and KLBILLS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLRCPTD workstn extdesc('KEEL/KLRCPTD') extfile(*extdesc)
+dcl-f KLRCPTD workstn extdesc('KLRCPTD') extfile(*extdesc)
       sfile(SPSFL: rrn) sfile(LNSFL: lrrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLPUR_H
-/copy KEEL/QRPGLESRC,KLBILL_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLPUR_H
+/copy QRPGLESRC,KLBILL_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);

@@ -1,6 +1,7 @@
 'use strict';
 // Tries the whole API against the real Db2 and RPG on IBM i:
 //   node test/live.js [folder to save sample answers in]
+// with KEEL_LIB set, if Keel's library isn't KEEL.
 // It runs its own server on another port, as temporary Keel users that it
 // removes at the end. The orders it makes stay, with Ref "API TEST".
 
@@ -34,12 +35,12 @@ async function call(who, method, where, body, headers = {}) {
 // A user who has signed in the way real ones do: a code, then a password
 async function newUser(role) {
   const username = `test.${random().slice(0, 10)}`;
-  await db.change('INSERT INTO KEEL.KLUSER (USERNAME, NAME, ROLE, CHANGEDBY) VALUES (?, ?, ?, ?)', [username, 'API test', role, 'api test']);
-  const [{ id }] = await db.query('SELECT ID FROM KEEL.KLUSER WHERE USERNAME = ?', [username]);
+  await db.change('INSERT INTO KLUSER (USERNAME, NAME, ROLE, CHANGEDBY) VALUES (?, ?, ?, ?)', [username, 'API test', role, 'api test']);
+  const [{ id }] = await db.query('SELECT ID FROM KLUSER WHERE USERNAME = ?', [username]);
   const user = { id: Number(id), username, password: random() };
   made.push(user);
   const code = random().slice(0, 12).toUpperCase();
-  await db.change('INSERT INTO KEEL.KLWEBPW (USERID, CODEHASH, CODEUNTIL) VALUES (?, ?, CURRENT TIMESTAMP + 1 HOUR)', [user.id, sha256(code).toUpperCase()]);
+  await db.change('INSERT INTO KLWEBPW (USERID, CODEHASH, CODEUNTIL) VALUES (?, ?, CURRENT TIMESTAMP + 1 HOUR)', [user.id, sha256(code).toUpperCase()]);
   const bad = await call({}, 'POST', '/api/password', { username, code: 'WRONGCODE234', password: user.password });
   ok('wrong code refused', bad.status === 401 && bad.body.field === 'code', bad);
   const short = await call({}, 'POST', '/api/password', { username, code, password: 'short' });
@@ -63,9 +64,9 @@ async function main() {
   } finally {
     server.kill();
     for (const { id } of made) {
-      await db.change('DELETE FROM KEEL.KLSESS WHERE USERID = ?', [id]);
-      await db.change('DELETE FROM KEEL.KLWEBPW WHERE USERID = ?', [id]);
-      await db.change('DELETE FROM KEEL.KLUSER WHERE ID = ? AND CHANGEDBY = ?', [id, 'api test']);
+      await db.change('DELETE FROM KLSESS WHERE USERID = ?', [id]);
+      await db.change('DELETE FROM KLWEBPW WHERE USERID = ?', [id]);
+      await db.change('DELETE FROM KLUSER WHERE ID = ? AND CHANGEDBY = ?', [id, 'api test']);
     }
   }
   console.log(`${passed} passed, ${failed} failed`);
@@ -264,6 +265,13 @@ async function tests() {
   const paid = await call(A, 'POST', `/api/bills/${bill.body.id}/payments`, { date: day, amount: '124.40', ref: 'API TEST' });
   ok('bill paid', paid.body.paid === 124.4 && paid.body.payments.length === 1, paid);
 
+  // Bring in what this test sells and uses, so it can run any number of times
+  for (const [sku, qty, unitcost] of [['VARNISH', 1.7, 12], ['BOARD-OAK', 2, 10], ['LEG-OAK', 4, 4]]) {
+    const [item] = (await call(A, 'GET', `/api/items?search=${sku}`)).body;
+    const more = await call(A, 'POST', `/api/items/${item.id}/stock`, { kind: 'R', qty, unitcost, date: day, ref: 'API TEST' });
+    ok(`${sku} brought in`, Math.abs(more.body.onhand - item.onhand - qty) < 0.0005, more);
+  }
+
   // Sell, ship, invoice and part pay
   const order = await call(A, 'POST', '/api/orders', { custid: cid, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 3, price: 45 }] });
   ok('order', order.status === 201 && order.body.status === 'O' && order.body.total === 135, order);
@@ -335,10 +343,10 @@ async function tests() {
 
   await mcp(admin, viewer, token2, day, vendor, lamp);
   await looks();
-  const [sums] = await db.query(`SELECT (SELECT SUM(AMOUNT) FROM KEEL.KLLINE) AS ALL_LINES,
-    (SELECT SUM(VALUE) FROM KEEL.KLSTOCK) - (SELECT SUM(AMOUNT) FROM KEEL.KLLINE WHERE ACCTNO = 1200) AS STOCK,
-    (SELECT SUM(TOTAL - PAID) FROM KEEL.KLINV) - (SELECT SUM(AMOUNT) FROM KEEL.KLLINE WHERE ACCTNO = 1100) AS OWED,
-    (SELECT SUM(TOTAL - PAID) FROM KEEL.KLBILL) + (SELECT SUM(AMOUNT) FROM KEEL.KLLINE WHERE ACCTNO = 2000) AS WEOWE
+  const [sums] = await db.query(`SELECT (SELECT SUM(AMOUNT) FROM KLLINE) AS ALL_LINES,
+    (SELECT SUM(VALUE) FROM KLSTOCK) - (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 1200) AS STOCK,
+    (SELECT SUM(TOTAL - PAID) FROM KLINV) - (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 1100) AS OWED,
+    (SELECT SUM(TOTAL - PAID) FROM KLBILL) + (SELECT SUM(AMOUNT) FROM KLLINE WHERE ACCTNO = 2000) AS WEOWE
     FROM SYSIBM.SYSDUMMY1`);
   ok('books tie out', Object.values(sums).every((v) => Number(v) === 0), sums);
   ok('sign out', (await call(A, 'DELETE', '/api/session')).status === 200 && (await call(A, 'GET', '/api/session')).status === 401);

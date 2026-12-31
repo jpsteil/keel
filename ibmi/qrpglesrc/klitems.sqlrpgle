@@ -2,10 +2,10 @@
 // Keel: items and their stock.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
-/copy KEEL/QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLITEM_H
 
 dcl-ds rec likeds(item_t);
 dcl-ds mov likeds(move_t);
@@ -35,8 +35,8 @@ dcl-proc item_get export;
                        then dec(s.value / s.onhand, 13, 4) else 0 end,
                   i.changedby, i.changed
              into :rec
-             from keel.klitem i
-             join keel.klstock s on s.itemid = i.id
+             from klitem i
+             join klstock s on s.itemid = i.id
             where i.id = :rec.id
              with nc;
   if sqlcode = 100;
@@ -59,7 +59,7 @@ dcl-proc item_find export;
   dcl-s id   int(10);
 
   code = %upper(%trim(sku));
-  exec sql select id into :id from keel.klitem where sku = :code
+  exec sql select id into :id from klitem where sku = :code
              with nc;
   if sqlcode = 100;
     return problem('sku': 'There is no item ' + code + '.');
@@ -109,15 +109,15 @@ dcl-proc item_save export;
 
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
-      insert into keel.klitem
+      insert into klitem
              (sku, name, unit, itemtype, price, reorder, active, changedby)
       values (:rec.sku, :rec.name, :rec.unit, :rec.type, :rec.price,
               :rec.reorder, :rec.active, :rec.changedby));
     if sqlcode = 0;
-      exec sql insert into keel.klstock (itemid) values (:rec.id);
+      exec sql insert into klstock (itemid) values (:rec.id);
     endif;
   else;
-    exec sql update keel.klitem
+    exec sql update klitem
                 set sku = :rec.sku, name = :rec.name, unit = :rec.unit,
                     itemtype = :rec.type, price = :rec.price,
                     reorder = :rec.reorder, active = :rec.active,
@@ -163,8 +163,8 @@ dcl-proc item_listOpen export;
            case when s.onhand > 0
                 then dec(s.value / s.onhand, 13, 4) else 0 end,
            i.changedby, i.changed
-      from keel.klitem i
-      join keel.klstock s on s.itemid = i.id
+      from klitem i
+      join klstock s on s.itemid = i.id
      where (:wanted = '' or locate(:wanted, i.sku) > 0
                          or locate(:wanted, upper(i.name)) > 0)
        and (:wantOnly = ' '
@@ -283,14 +283,14 @@ dcl-proc item_move export;
   endif;
 
   // Lock the item's stock until the caller is done
-  exec sql update keel.klstock set onhand = onhand where itemid = :id;
+  exec sql update klstock set onhand = onhand where itemid = :id;
   if sqlcode = 100;
     return problem('': 'There is no item ' + %char(id) + '.');
   elseif sqlcode < 0;
     return sqlProblem('lock the stock');
   endif;
   exec sql select s.onhand, s.value, i.sku into :onhand, :stock, :sku
-             from keel.klstock s join keel.klitem i on i.id = s.itemid
+             from klstock s join klitem i on i.id = s.itemid
             where s.itemid = :id;
   if sqlcode < 0;
     return sqlProblem('read the stock');
@@ -350,7 +350,7 @@ dcl-proc item_move export;
   mov.value    = value;
   mov.ref      = %trim(ref);
   mov.movedby  = user_current();
-  exec sql insert into keel.klmove
+  exec sql insert into klmove
                   (itemid, movedate, kind, qty, value, ref, entryid, movedby)
            values (:mov.itemid, :mov.movedate, :mov.kind, :mov.qty,
                    :mov.value, :mov.ref, nullif(:mov.entryid, 0),
@@ -358,7 +358,7 @@ dcl-proc item_move export;
   if sqlcode < 0;
     return sqlProblem('save the movement');
   endif;
-  exec sql update keel.klstock
+  exec sql update klstock
               set onhand = onhand + :mov.qty, value = value + :mov.value
             where itemid = :id;
   if sqlcode < 0;
@@ -382,7 +382,7 @@ dcl-proc item_moveOpen export;
   exec sql declare movelist cursor with hold for
     select id, itemid, movedate, kind, qty, value, ref,
            coalesce(entryid, 0), movedby, moved
-      from keel.klmove
+      from klmove
      where itemid = :id
      order by movedate desc, id desc
      for read only
@@ -413,4 +413,4 @@ dcl-proc item_moveClose export;
   exec sql close movelist;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C

@@ -1,13 +1,13 @@
 **free
-// Keel: main menu.  Start: CALL KEEL/KLMENUR
+// Keel: main menu.  Start: command KEEL
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLMENUD workstn extdesc('KEEL/KLMENUD') extfile(*extdesc)
+dcl-f KLMENUD workstn extdesc('KLMENUD') extfile(*extdesc)
       indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
@@ -19,22 +19,22 @@ end-ds;
 
 dcl-ds result likeds(result_t);
 
-dcl-pr customers extpgm('KEEL/KLCUSTR') end-pr;
-dcl-pr accounts  extpgm('KEEL/KLACCTR') end-pr;
-dcl-pr entries   extpgm('KEEL/KLJRNLR') end-pr;
-dcl-pr balances  extpgm('KEEL/KLTRBALR') end-pr;
-dcl-pr items     extpgm('KEEL/KLITEMR') end-pr;
-dcl-pr orders    extpgm('KEEL/KLORDRR') end-pr;
-dcl-pr shipments extpgm('KEEL/KLSHIPR') end-pr;
-dcl-pr invoices  extpgm('KEEL/KLINVR') end-pr;
-dcl-pr workOrders extpgm('KEEL/KLWORKR') end-pr;
-dcl-pr whoOwes   extpgm('KEEL/KLAGER') end-pr;
-dcl-pr vendors   extpgm('KEEL/KLVENDR') end-pr;
-dcl-pr purchases extpgm('KEEL/KLPURR') end-pr;
-dcl-pr receipts  extpgm('KEEL/KLRCPTR') end-pr;
-dcl-pr bills     extpgm('KEEL/KLBILLR') end-pr;
-dcl-pr weOwe     extpgm('KEEL/KLOWER') end-pr;
-dcl-pr users     extpgm('KEEL/KLUSERR') end-pr;
+dcl-pr customers extpgm('KLCUSTR') end-pr;
+dcl-pr accounts  extpgm('KLACCTR') end-pr;
+dcl-pr entries   extpgm('KLJRNLR') end-pr;
+dcl-pr balances  extpgm('KLTRBALR') end-pr;
+dcl-pr items     extpgm('KLITEMR') end-pr;
+dcl-pr orders    extpgm('KLORDRR') end-pr;
+dcl-pr shipments extpgm('KLSHIPR') end-pr;
+dcl-pr invoices  extpgm('KLINVR') end-pr;
+dcl-pr workOrders extpgm('KLWORKR') end-pr;
+dcl-pr whoOwes   extpgm('KLAGER') end-pr;
+dcl-pr vendors   extpgm('KLVENDR') end-pr;
+dcl-pr purchases extpgm('KLPURR') end-pr;
+dcl-pr receipts  extpgm('KLRCPTR') end-pr;
+dcl-pr bills     extpgm('KLBILLR') end-pr;
+dcl-pr weOwe     extpgm('KLOWER') end-pr;
+dcl-pr users     extpgm('KLUSERR') end-pr;
 
 result = user_signOn();
 if not result.ok;

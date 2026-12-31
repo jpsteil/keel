@@ -6,6 +6,8 @@ cd "$(dirname "$0")" || exit 1
 PATH=/QOpenSys/pkgs/bin:$PATH
 export PATH
 umask 077
+# Settings, such as KEEL_LIB=MYLIB
+[ -f keel.env ] && { set -a; . ./keel.env; set +a; }
 pidfile=keel.pid
 
 running() {

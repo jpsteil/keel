@@ -2,14 +2,14 @@
 // Keel: customers on a 5250 screen.  Only the screens are here: the
 // rules and the data are in service program KLCUSTS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLCUSTD workstn extdesc('KEEL/KLCUSTD') extfile(*extdesc)
+dcl-f KLCUSTD workstn extdesc('KLCUSTD') extfile(*extdesc)
       sfile(CUSFL: rrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLCUST_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLCUST_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);

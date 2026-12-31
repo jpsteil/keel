@@ -2,8 +2,8 @@
 // Keel: who is using it, and what they may do.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
 
 // The signed-on user, 0 if nobody is.  Shared by every Keel program in
 // the same activation group
@@ -27,7 +27,7 @@ dcl-proc user_signOn export;
     return sqlProblem('see who you are');
   endif;
 
-  exec sql select id into :meId from keel.kluser
+  exec sql select id into :meId from kluser
             where ibmiuser = :ibmi and active = 'Y';
   if sqlcode < 0;
     meId = 0;
@@ -68,7 +68,7 @@ dcl-proc user_may export;
   endif;
 
   exec sql select username, role, active into :meName, :meRole, :meActive
-             from keel.kluser where id = :meId;
+             from kluser where id = :meId;
   if sqlcode < 0;
     return sqlProblem('check what you may do');
   elseif sqlcode = 100 or meActive <> 'Y';
@@ -117,7 +117,7 @@ dcl-proc user_get export;
   exec sql select id, username, name, role, coalesce(ibmiuser, ''),
                   active, changedby, changed
              into :rec
-             from keel.kluser where id = :rec.id;
+             from kluser where id = :rec.id;
   if sqlcode = 100;
     return problem('': 'There is no user ' + %char(id) + '.');
   elseif sqlcode < 0;
@@ -155,12 +155,12 @@ dcl-proc user_save export;
 
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
-      insert into keel.kluser
+      insert into kluser
              (username, name, role, ibmiuser, active, changedby)
       values (:rec.username, :rec.name, :rec.role,
               nullif(:rec.ibmiuser, ''), :rec.active, :rec.changedby));
   else;
-    exec sql update keel.kluser
+    exec sql update kluser
                 set username = :rec.username, name = :rec.name,
                     role = :rec.role, ibmiuser = nullif(:rec.ibmiuser, ''),
                     active = :rec.active, changedby = :rec.changedby
@@ -178,7 +178,7 @@ dcl-proc user_save export;
 
   user = rec;
   exec sql select changed into :rec.changed
-             from keel.kluser where id = :rec.id;
+             from kluser where id = :rec.id;
   user.changed = rec.changed;
   return fine();
 end-proc;
@@ -201,7 +201,7 @@ dcl-proc check;
     return problem('active': 'Active must be Y or N.');
   endif;
 
-  exec sql select count(*) into :others from keel.kluser
+  exec sql select count(*) into :others from kluser
             where username = :rec.username and id <> :rec.id;
   if sqlcode < 0;
     return sqlProblem('check the user name');
@@ -210,7 +210,7 @@ dcl-proc check;
   endif;
 
   if rec.ibmiuser <> '';
-    exec sql select count(*) into :others from keel.kluser
+    exec sql select count(*) into :others from kluser
               where ibmiuser = :rec.ibmiuser and id <> :rec.id;
     if sqlcode < 0;
       return sqlProblem('check the IBM i user');
@@ -221,7 +221,7 @@ dcl-proc check;
 
   // Never let the last way in to user administration be closed
   if rec.role <> 'A' or rec.active <> 'Y' or rec.ibmiuser = '';
-    exec sql select count(*) into :others from keel.kluser
+    exec sql select count(*) into :others from kluser
               where role = 'A' and active = 'Y' and ibmiuser is not null
                 and id <> :rec.id;
     if sqlcode < 0;
@@ -247,7 +247,7 @@ dcl-proc user_listOpen export;
   exec sql declare userlist cursor for
     select id, username, name, role, coalesce(ibmiuser, ''), active,
            changedby, changed
-      from keel.kluser
+      from kluser
      order by username
      for read only;
 
@@ -324,7 +324,7 @@ dcl-proc user_webCode export;
     endfor;
   enddo;
 
-  exec sql merge into keel.klwebpw p
+  exec sql merge into klwebpw p
            using (values :rec.id) as u (id) on p.userid = u.id
             when matched then update
                  set codehash = hex(hash_sha256(

@@ -2,11 +2,11 @@
 // Keel: parts lists and work orders.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
-/copy KEEL/QRPGLESRC,KLITEM_H
-/copy KEEL/QRPGLESRC,KLWORK_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLWORK_H
 
 dcl-ds rec likeds(work_t);
 dcl-ds prt likeds(part_t);
@@ -31,9 +31,9 @@ dcl-proc bom_get export;
 
   exec sql declare bomlines cursor with hold for
     select b.partid, i.sku, i.name, b.qty, dec(0, 13, 3), s.onhand
-      from keel.klbom b
-      join keel.klitem i on i.id = b.partid
-      join keel.klstock s on s.itemid = b.partid
+      from klbom b
+      join klitem i on i.id = b.partid
+      join klstock s on s.itemid = b.partid
      where b.itemid = :itemid
      order by i.sku
      for read only
@@ -140,18 +140,18 @@ dcl-proc writeBom;
   dcl-s loops int(10);
 
   // Lock the item, so that two people can't mix their lists together
-  exec sql update keel.klstock set onhand = onhand
+  exec sql update klstock set onhand = onhand
             where itemid = :itemid;
   if sqlcode < 0;
     return sqlProblem('lock the item');
   endif;
-  exec sql delete from keel.klbom where itemid = :itemid;
+  exec sql delete from klbom where itemid = :itemid;
   if sqlcode < 0;
     return sqlProblem('replace the parts list');
   endif;
   for i = 1 to count;
     prt = parts(i);
-    exec sql insert into keel.klbom (itemid, partid, qty)
+    exec sql insert into klbom (itemid, partid, qty)
              values (:itemid, :prt.itemid, :prt.qty);
     if sqlcode < 0;
       return sqlProblem('save the parts');
@@ -160,10 +160,10 @@ dcl-proc writeBom;
 
   // Follow the parts of the parts, to see if they lead back here
   exec sql with parts_of (partid, depth) as (
-             select partid, 1 from keel.klbom where itemid = :itemid
+             select partid, 1 from klbom where itemid = :itemid
              union all
              select b.partid, p.depth + 1
-               from parts_of p, keel.klbom b
+               from parts_of p, klbom b
               where b.itemid = p.partid and p.depth < 20
                 and p.partid <> :itemid)
            select count(*) into :loops from parts_of
@@ -196,8 +196,8 @@ dcl-proc work_get export;
   exec sql select w.id, w.itemid, i.sku, i.name, w.qty, w.duedate,
                   w.status, w.doneqty, w.cost, w.changedby, w.changed
              into :rec
-             from keel.klwork w
-             join keel.klitem i on i.id = w.itemid
+             from klwork w
+             join klitem i on i.id = w.itemid
             where w.id = :id
              with nc;
   if sqlcode = 100;
@@ -208,9 +208,9 @@ dcl-proc work_get export;
 
   exec sql declare workparts cursor with hold for
     select p.partid, i.sku, i.name, dec(0, 11, 4), p.need, s.onhand
-      from keel.klworkpt p
-      join keel.klitem i on i.id = p.partid
-      join keel.klstock s on s.itemid = p.partid
+      from klworkpt p
+      join klitem i on i.id = p.partid
+      join klstock s on s.itemid = p.partid
      where p.workid = :id
      order by i.sku
      for read only
@@ -270,14 +270,14 @@ dcl-proc work_add export;
   rec = work;
   rec.changedby = user_current();
   exec sql select id into :rec.id from final table (
-    insert into keel.klwork (itemid, qty, duedate, changedby)
+    insert into klwork (itemid, qty, duedate, changedby)
     values (:rec.itemid, :rec.qty, :rec.duedate, :rec.changedby));
   if sqlcode < 0;
     result = sqlProblem('save the work order');
   else;
-    exec sql insert into keel.klworkpt (workid, partid, need)
+    exec sql insert into klworkpt (workid, partid, need)
              select :rec.id, partid, dec(round(qty * :rec.qty, 3), 13, 3)
-               from keel.klbom where itemid = :rec.itemid;
+               from klbom where itemid = :rec.itemid;
     made = sqlerrd(3);
     if sqlcode < 0;
       result = sqlProblem('copy the parts list');
@@ -340,7 +340,7 @@ dcl-proc issueParts;
   dcl-s who   varchar(30);
 
   who = user_current();
-  exec sql update keel.klwork set status = 'I', changedby = :who
+  exec sql update klwork set status = 'I', changedby = :who
             where id = :id and status = 'O';
   if sqlcode = 100;
     return problem('': 'Parts can only be issued to an open work order.');
@@ -364,7 +364,7 @@ dcl-proc issueParts;
     endif;
     cost -= value;
   endfor;
-  exec sql update keel.klwork set cost = :cost where id = :id;
+  exec sql update klwork set cost = :cost where id = :id;
   if sqlcode < 0;
     return sqlProblem('save the cost');
   endif;
@@ -414,7 +414,7 @@ dcl-proc finishWork;
   dcl-s who   varchar(30);
 
   who = user_current();
-  exec sql update keel.klwork
+  exec sql update klwork
               set status = 'D', doneqty = :qty, changedby = :who
             where id = :id and status = 'I';
   if sqlcode = 100;
@@ -445,7 +445,7 @@ dcl-proc work_cancel export;
     return result;
   endif;
   who = user_current();
-  exec sql update keel.klwork set status = 'X', changedby = :who
+  exec sql update klwork set status = 'X', changedby = :who
             where id = :id and status = 'O'
              with nc;
   if sqlcode = 100;
@@ -475,8 +475,8 @@ dcl-proc work_listOpen export;
   exec sql declare worklist cursor with hold for
     select w.id, w.itemid, i.sku, i.name, w.qty, w.duedate,
            w.status, w.doneqty, w.cost, w.changedby, w.changed
-      from keel.klwork w
-      join keel.klitem i on i.id = w.itemid
+      from klwork w
+      join klitem i on i.id = w.itemid
      where :wantAll = 'Y' or w.status in ('O', 'I')
      order by w.id desc
      for read only
@@ -507,4 +507,4 @@ dcl-proc work_listClose export;
   exec sql close worklist;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C

@@ -1,12 +1,14 @@
 #!/QOpenSys/usr/bin/sh
-# Build Keel on IBM i, from the source members in KEEL.
+# Build Keel on IBM i, from the source members in its library: KEEL, unless
+# KEEL_LIB says otherwise, here or in a file keel.env next to this one.
 #   sh build.sh            everything
 #   sh build.sh KLITEMS KLITEMD KLITEMR    only these
 # Tables are made only when they aren't there, and never changed or deleted.
 # It stops at the first failure and shows the end of the log.
 
 here=$(cd "$(dirname "$0")" && pwd)
-lib=KEEL
+[ -f "$here/keel.env" ] && . "$here/keel.env"
+lib=${KEEL_LIB:-KEEL}
 log=$here/build.log
 only=" $* "
 
@@ -16,8 +18,13 @@ wanted() {
   return 1
 }
 
+# in_library COMMAND: run it with the library first in the library list
+in_library() {
+  /usr/bin/qsh -c 'liblist -d "$1" >/dev/null 2>&1; liblist -af "$1" >/dev/null; system "$2"' "$lib" "$1"
+}
+
 run() {
-  if system "$2" > "$log" 2>&1; then
+  if in_library "$2" > "$log" 2>&1; then
     echo "ok      $1"
   else
     echo "FAILED  $1: $2"
@@ -33,7 +40,7 @@ tables() {
   if [ -e "/QSYS.LIB/$lib.LIB/$2.FILE" ]; then
     echo "there   tables of $1"
   else
-    run "tables of $1" "RUNSQLSTM SRCSTMF('$here/sql/$1.sql') COMMIT(*NONE) NAMING(*SQL)"
+    run "tables of $1" "RUNSQLSTM SRCSTMF('$here/sql/$1.sql') COMMIT(*NONE) NAMING(*SQL) DFTRDBCOL($lib)"
   fi
 }
 
@@ -43,16 +50,19 @@ service() {
   bound=
   for s in $4; do bound="$bound ($lib/$s)"; done
   [ -n "$bound" ] && bound="BNDSRVPGM($bound)"
-  run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) COMMIT($2) DBGVIEW(*SOURCE) REPLACE(*YES)"
+  run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) COMMIT($2) DFTRDBCOL($lib) DBGVIEW(*SOURCE) REPLACE(*YES)"
   run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($lib/QCLSRC) SRCMBR($1) $bound ACTGRP(${5:-*CALLER}) TEXT('$3')"
   # Fails when it's listed already, which is fine
   system "ADDBNDDIRE BNDDIR($lib/KEEL) OBJ(($lib/$1 *SRVPGM))" > /dev/null 2>&1
 }
 
-# procedures FILE: run sql/FILE.sql each time, as it only replaces procedures
+# procedures FILE: run sql/FILE.sql each time, as it only replaces procedures.
+# &LIB in it stands for the library
 procedures() {
   wanted "$1" || return 0
-  run "procedures of $1" "RUNSQLSTM SRCSTMF('$here/sql/$1.sql') COMMIT(*NONE) NAMING(*SQL)"
+  sed "s/&LIB/$lib/g" "$here/sql/$1.sql" > "$here/procedures.sql"
+  run "procedures of $1" "RUNSQLSTM SRCSTMF('$here/procedures.sql') COMMIT(*NONE) NAMING(*SQL)"
+  rm -f "$here/procedures.sql"
 }
 
 screen() {
@@ -87,6 +97,7 @@ service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLIT
 service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS"
 service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS" KEELAPI
 procedures klapi
+procedures klcust_save
 
 screen KLUSERD  'Keel: user screens'
 screen KLCUSTD  'Keel: customer screens'
@@ -128,7 +139,8 @@ program KLBILLR  'Keel: vendor bill screens program'
 program KLOWER   'Keel: what we owe program'
 program KLMENUR  'Keel: main menu program'
 
-wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM($lib/KLMENUR) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) REPLACE(*YES) TEXT('Keel: open the main menu')"
+# PRDLIB puts the library in the library list while Keel is open
+wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM($lib/KLMENUR) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) PRDLIB($lib) REPLACE(*YES) TEXT('Keel: open the main menu')"
 
 rm -f "$log"
 echo "Done."

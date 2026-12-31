@@ -1,10 +1,12 @@
 #!/QOpenSys/usr/bin/sh
-# Copy source files into the members of KEEL, before build.sh.
+# Copy source files into the members of Keel's library, before build.sh,
+# which says how the library is chosen.
 #   sh load.sh            every file under ibmi/ next to this script
 # A member that is already there is replaced.
 
 here=$(cd "$(dirname "$0")" && pwd)
-lib=KEEL
+[ -f "$here/keel.env" ] && . "$here/keel.env"
+lib=${KEEL_LIB:-KEEL}
 
 for f in "$here"/ibmi/*/*; do
   file=$(basename "$(dirname "$f")" | tr a-z A-Z)

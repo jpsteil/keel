@@ -3,17 +3,17 @@
 // screens are here: the rules and the data are in service program
 // KLPURS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLPURD workstn extdesc('KEEL/KLPURD') extfile(*extdesc)
+dcl-f KLPURD workstn extdesc('KLPURD') extfile(*extdesc)
       sfile(ORSFL: rrn) sfile(LNSFL: lrrn) sfile(SHSFL: hrrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLITEM_H
-/copy KEEL/QRPGLESRC,KLPUR_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLPUR_H
 
-dcl-pr pick extpgm('KEEL/KLPICKR');
+dcl-pr pick extpgm('KLPICKR');
   kind   char(1) const;
   search varchar(40) const;
   id     int(10);

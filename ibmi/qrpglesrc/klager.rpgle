@@ -2,14 +2,14 @@
 // Keel: who owes what, by how late it is, on a 5250 screen.  The amounts
 // come from service program KLINVS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLAGED workstn extdesc('KEEL/KLAGED') extfile(*extdesc)
+dcl-f KLAGED workstn extdesc('KLAGED') extfile(*extdesc)
       sfile(AGSFL: rrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLINV_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLINV_H
 
 dcl-ds ind len(99) qualified;
   exit    ind pos(3);

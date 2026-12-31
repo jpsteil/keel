@@ -2,17 +2,17 @@
 // Keel: what one of an item is made of.  Called from KLITEMR.  The rules
 // and the data are in service program KLWORKS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLBOMD workstn extdesc('KEEL/KLBOMD') extfile(*extdesc)
+dcl-f KLBOMD workstn extdesc('KLBOMD') extfile(*extdesc)
       sfile(LNSFL: lrrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLITEM_H
-/copy KEEL/QRPGLESRC,KLWORK_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLWORK_H
 
-dcl-pr pick extpgm('KEEL/KLPICKR');
+dcl-pr pick extpgm('KLPICKR');
   kind   char(1) const;
   search varchar(40) const;
   id     int(10);

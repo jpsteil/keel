@@ -68,7 +68,7 @@ async function change(user, action, body) {
   const json = JSON.stringify(body).replace(/[\u007f-\uffff]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   if (json.length > 16000) throw new Problem(413, 'That is too long.');
-  const [row] = await db.query('CALL KEEL.KLAPI(?, ?, ?)', [user.id, action, json]);
+  const [row] = await db.query('CALL KLAPI(?, ?, ?)', [user.id, action, json]);
   const field = (row.field || '').trim().toLowerCase();
   const message = (row.message || '').trim();
   if (row.ok !== 'Y') {
@@ -123,7 +123,7 @@ route('DELETE', '/session', 'Sign out', { needs: 'S', cookie: 'end' }, async ({ 
 
 route('GET', '/tokens', 'Your tokens for programs', { needs: 'S' }, async ({ user }) => read(
   `SELECT ID, NAME, CHAR(DATE(CREATED), ISO) AS CREATED, CHAR(DATE(EXPIRES), ISO) AS EXPIRES
-     FROM KEEL.KLSESS WHERE USERID = ? AND KIND = 'T' ORDER BY ID`, [user.id]));
+     FROM KLSESS WHERE USERID = ? AND KIND = 'T' ORDER BY ID`, [user.id]));
 
 route('POST', '/tokens', 'Make a token for a program. It is shown once, and lasts 180 days', {
   needs: 'S', body: { name: text(40, { required: true }) }, made: true,
@@ -131,7 +131,7 @@ route('POST', '/tokens', 'Make a token for a program. It is shown once, and last
 
 route('DELETE', '/tokens/:id', 'Take back a token', { needs: 'S' }, async ({ user, params }) => {
   const gone = await db.change(
-    'DELETE FROM KEEL.KLSESS WHERE ID = ? AND USERID = ? AND KIND = \'T\'', [+params.id, user.id]);
+    'DELETE FROM KLSESS WHERE ID = ? AND USERID = ? AND KIND = \'T\'', [+params.id, user.id]);
   if (gone !== 1) throw new Problem(404, 'You have no such token.');
   return {};
 });
@@ -140,20 +140,20 @@ route('DELETE', '/tokens/:id', 'Take back a token', { needs: 'S' }, async ({ use
 
 route('GET', '/summary', 'What needs doing, for the first page', {}, async () => {
   const [row] = await read(`SELECT
-    (SELECT COUNT(*) FROM KEEL.KLORDER WHERE STATUS = 'O') AS ORDERSOPEN,
-    (SELECT COUNT(*) FROM KEEL.KLORDER WHERE STATUS = 'H') AS ORDERSHELD,
-    (SELECT COUNT(*) FROM KEEL.KLSHIP S LEFT JOIN KEEL.KLINV V ON V.SHIPID = S.ID WHERE V.ID IS NULL) AS TOINVOICE,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KEEL.KLINV) AS OWEDTOUS,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KEEL.KLINV WHERE DUEDATE < CURRENT DATE) AS OWEDTOUSLATE,
-    (SELECT COUNT(*) FROM KEEL.KLPO WHERE STATUS = 'O') AS POSOPEN,
-    (SELECT COUNT(*) FROM KEEL.KLRCPT R LEFT JOIN KEEL.KLBILL B ON B.RCPTID = R.ID WHERE B.ID IS NULL) AS TOBILL,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KEEL.KLBILL) AS WEOWE,
-    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KEEL.KLBILL WHERE DUEDATE < CURRENT DATE) AS WEOWELATE,
-    (SELECT COUNT(*) FROM KEEL.KLITEM I JOIN KEEL.KLSTOCK K ON K.ITEMID = I.ID
+    (SELECT COUNT(*) FROM KLORDER WHERE STATUS = 'O') AS ORDERSOPEN,
+    (SELECT COUNT(*) FROM KLORDER WHERE STATUS = 'H') AS ORDERSHELD,
+    (SELECT COUNT(*) FROM KLSHIP S LEFT JOIN KLINV V ON V.SHIPID = S.ID WHERE V.ID IS NULL) AS TOINVOICE,
+    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLINV) AS OWEDTOUS,
+    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLINV WHERE DUEDATE < CURRENT DATE) AS OWEDTOUSLATE,
+    (SELECT COUNT(*) FROM KLPO WHERE STATUS = 'O') AS POSOPEN,
+    (SELECT COUNT(*) FROM KLRCPT R LEFT JOIN KLBILL B ON B.RCPTID = R.ID WHERE B.ID IS NULL) AS TOBILL,
+    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLBILL) AS WEOWE,
+    (SELECT COALESCE(SUM(TOTAL - PAID), 0) FROM KLBILL WHERE DUEDATE < CURRENT DATE) AS WEOWELATE,
+    (SELECT COUNT(*) FROM KLITEM I JOIN KLSTOCK K ON K.ITEMID = I.ID
       WHERE I.ACTIVE = 'Y' AND K.ONHAND <= I.REORDER) AS LOWSTOCK,
-    (SELECT COALESCE(SUM(VALUE), 0) FROM KEEL.KLSTOCK) AS STOCKVALUE,
-    (SELECT COUNT(*) FROM KEEL.KLWORK WHERE STATUS IN ('O', 'I')) AS WORKOPEN,
-    (SELECT COALESCE(SUM(AMOUNT), 0) FROM KEEL.KLLINE WHERE ACCTNO = 1000) AS CASH
+    (SELECT COALESCE(SUM(VALUE), 0) FROM KLSTOCK) AS STOCKVALUE,
+    (SELECT COUNT(*) FROM KLWORK WHERE STATUS IN ('O', 'I')) AS WORKOPEN,
+    (SELECT COALESCE(SUM(AMOUNT), 0) FROM KLLINE WHERE ACCTNO = 1000) AS CASH
     FROM SYSIBM.SYSDUMMY1`);
   return Object.fromEntries(Object.entries(row).map(([name, value]) => [name, Number(value)]));
 });
@@ -168,10 +168,10 @@ const CONTACT_COLUMNS = 'ID, NAME, CONTACT, PHONE, EMAIL, ADDRESS, CITY, REGION,
 
 function partners(path, what, table, own, ownFields, action) {
   const columns = `${CONTACT_COLUMNS}, ${own}, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED`;
-  const get = (id) => readOne(`SELECT ${columns} FROM KEEL.${table} WHERE ID = ?`, [id], what);
+  const get = (id) => readOne(`SELECT ${columns} FROM ${table} WHERE ID = ?`, [id], what);
   route('GET', path, `List ${what}s by name`, { query: { ...SEARCH, ...ACTIVE } }, ({ query }) => {
     const only = where([has('NAME'), like(query.search)], ['ACTIVE = \'Y\'', query.active === 'Y']);
-    return read(`SELECT ${columns} FROM KEEL.${table} ${only.sql} ORDER BY UPPER(NAME), ID LIMIT ${MOST}`, only.params);
+    return read(`SELECT ${columns} FROM ${table} ${only.sql} ORDER BY UPPER(NAME), ID LIMIT ${MOST}`, only.params);
   });
   route('GET', `${path}/:id`, `One ${what}`, {}, ({ params }) => get(+params.id));
   savable(path, `a ${what}`, action, { ...CONTACT, ...ownFields, active: text(1, YES_NO) }, get);
@@ -187,7 +187,7 @@ const ITEM = `SELECT I.ID, I.SKU, I.NAME, I.UNIT, I.ITEMTYPE AS TYPE, I.PRICE, I
     COALESCE(K.ONHAND, 0) AS ONHAND, COALESCE(K.VALUE, 0) AS VALUE,
     CASE WHEN K.ONHAND > 0 THEN DEC(ROUND(K.VALUE / K.ONHAND, 4), 13, 4) ELSE 0 END AS COST,
     I.CHANGEDBY, CHAR(I.CHANGED) AS CHANGED
-  FROM KEEL.KLITEM I LEFT JOIN KEEL.KLSTOCK K ON K.ITEMID = I.ID`;
+  FROM KLITEM I LEFT JOIN KLSTOCK K ON K.ITEMID = I.ID`;
 const getItem = (id) => readOne(`${ITEM} WHERE I.ID = ?`, [id], 'item');
 
 route('GET', '/items', 'List items, with what is in stock', {
@@ -206,7 +206,7 @@ savable('/items', 'an item', 'item.save', {
 
 route('GET', '/items/:id/movements', 'What went in and out of stock, newest first', {}, ({ params }) => read(
   `SELECT ID, CHAR(MOVEDATE, ISO) AS DATE, KIND, QTY, VALUE, REF, COALESCE(ENTRYID, 0) AS ENTRYID, MOVEDBY
-     FROM KEEL.KLMOVE WHERE ITEMID = ? ORDER BY ID DESC LIMIT ${MOST}`, [+params.id]));
+     FROM KLMOVE WHERE ITEMID = ? ORDER BY ID DESC LIMIT ${MOST}`, [+params.id]));
 
 route('POST', '/items/:id/stock', 'Receive goods without an order (kind R), or adjust stock up or down (kind A)', {
   needs: 'U', body: {
@@ -220,8 +220,8 @@ route('POST', '/items/:id/stock', 'Receive goods without an order (kind R), or a
 
 const getParts = (id) => read(
   `SELECT P.ID AS ITEMID, P.SKU, P.NAME, B.QTY, COALESCE(K.ONHAND, 0) AS ONHAND
-     FROM KEEL.KLBOM B JOIN KEEL.KLITEM P ON P.ID = B.PARTID
-     LEFT JOIN KEEL.KLSTOCK K ON K.ITEMID = P.ID
+     FROM KLBOM B JOIN KLITEM P ON P.ID = B.PARTID
+     LEFT JOIN KLSTOCK K ON K.ITEMID = P.ID
     WHERE B.ITEMID = ? ORDER BY P.SKU`, [id]);
 route('GET', '/items/:id/parts', 'What one of an item is made of', {}, ({ params }) => getParts(+params.id));
 route('PUT', '/items/:id/parts', 'Replace an item\'s parts list', {
@@ -237,15 +237,15 @@ const money = (qty, price) => `DEC(ROUND(${qty} * ${price}, 2), 13, 2)`;
 
 const ORDER = `SELECT O.ID, O.CUSTID, C.NAME AS CUSTNAME, CHAR(O.ORDERDATE, ISO) AS DATE, O.PONUMBER AS REF,
     O.STATUS, O.TAXRATE,
-    COALESCE((SELECT SUM(${money('L.QTY', 'L.PRICE')}) FROM KEEL.KLORDLN L WHERE L.ORDERID = O.ID), 0) AS TOTAL,
+    COALESCE((SELECT SUM(${money('L.QTY', 'L.PRICE')}) FROM KLORDLN L WHERE L.ORDERID = O.ID), 0) AS TOTAL,
     O.CHANGEDBY, CHAR(O.CHANGED) AS CHANGED
-  FROM KEEL.KLORDER O JOIN KEEL.KLCUST C ON C.ID = O.CUSTID`;
+  FROM KLORDER O JOIN KLCUST C ON C.ID = O.CUSTID`;
 
 async function getOrder(id) {
   const order = await readOne(`${ORDER} WHERE O.ID = ?`, [id], 'order');
   order.lines = await read(
     `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.PRICE, L.SHIPPED
-       FROM KEEL.KLORDLN L JOIN KEEL.KLITEM I ON I.ID = L.ITEMID
+       FROM KLORDLN L JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE L.ORDERID = ? ORDER BY L.LINENO`, [id]);
   return order;
 }
@@ -285,15 +285,15 @@ route('POST', '/orders/:id/release', 'Take an order off credit hold', { needs: '
 
 const SHIP = `SELECT S.ID, S.ORDERID, C.ID AS CUSTID, C.NAME AS CUSTNAME, CHAR(S.SHIPDATE, ISO) AS DATE, S.CARRIER,
     S.TRACKING, S.FREIGHT, COALESCE(V.ID, 0) AS INVOICEID, S.SHIPPEDBY
-  FROM KEEL.KLSHIP S JOIN KEEL.KLORDER O ON O.ID = S.ORDERID
-  JOIN KEEL.KLCUST C ON C.ID = O.CUSTID LEFT JOIN KEEL.KLINV V ON V.SHIPID = S.ID`;
+  FROM KLSHIP S JOIN KLORDER O ON O.ID = S.ORDERID
+  JOIN KLCUST C ON C.ID = O.CUSTID LEFT JOIN KLINV V ON V.SHIPID = S.ID`;
 
 async function getShipment(id) {
   const ship = await readOne(`${SHIP} WHERE S.ID = ?`, [id], 'shipment');
   ship.lines = await read(
     `SELECT L.ITEMID, I.SKU, I.NAME, N.QTY, L.PRICE
-       FROM KEEL.KLSHIPLN N JOIN KEEL.KLORDLN L ON L.ORDERID = N.ORDERID AND L.LINENO = N.LINENO
-       JOIN KEEL.KLITEM I ON I.ID = L.ITEMID
+       FROM KLSHIPLN N JOIN KLORDLN L ON L.ORDERID = N.ORDERID AND L.LINENO = N.LINENO
+       JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE N.SHIPID = ? ORDER BY N.LINENO`, [id]);
   return ship;
 }
@@ -314,9 +314,9 @@ route('GET', '/shipments/:id', 'One shipment and its lines', {}, ({ params }) =>
 const INVOICE = `SELECT V.ID, V.CUSTID, C.NAME AS CUSTNAME, V.SHIPID, S.ORDERID, CHAR(V.INVDATE, ISO) AS DATE,
     CHAR(V.DUEDATE, ISO) AS DUE, CASE WHEN V.PAID < V.TOTAL AND V.DUEDATE < CURRENT DATE THEN 1 ELSE 0 END AS LATE,
     V.GOODS, V.FREIGHT, V.TAX, V.TOTAL, V.PAID, COALESCE(V.ENTRYID, 0) AS ENTRYID, V.POSTEDBY
-  FROM KEEL.KLINV V JOIN KEEL.KLCUST C ON C.ID = V.CUSTID JOIN KEEL.KLSHIP S ON S.ID = V.SHIPID`;
+  FROM KLINV V JOIN KLCUST C ON C.ID = V.CUSTID JOIN KLSHIP S ON S.ID = V.SHIPID`;
 const PAYMENTS = (table, column) => `SELECT ID, CHAR(PAYDATE, ISO) AS DATE, AMOUNT, REF, ENTRYID, POSTEDBY
-  FROM KEEL.${table} WHERE ${column} = ? ORDER BY ID`;
+  FROM ${table} WHERE ${column} = ? ORDER BY ID`;
 const PAY = { date: date({ required: true }), amount: number(9, 2), ref: text(20) };
 
 async function getInvoice(id) {
@@ -345,29 +345,29 @@ route('POST', '/invoices/:id/payments', 'Take a payment, up to what is owed', { 
 
 const AGED = (table, partner, column) => `WITH OWED AS (
     SELECT ${column} AS PARTY, TOTAL - PAID AS AMOUNT, DAYS(CURRENT DATE) - DAYS(DUEDATE) AS LATE
-      FROM KEEL.${table} WHERE PAID < TOTAL)
+      FROM ${table} WHERE PAID < TOTAL)
   SELECT P.ID, P.NAME,
          SUM(CASE WHEN O.LATE <= 0 THEN O.AMOUNT ELSE 0 END) AS NOTDUE,
          SUM(CASE WHEN O.LATE BETWEEN 1 AND 30 THEN O.AMOUNT ELSE 0 END) AS TO30,
          SUM(CASE WHEN O.LATE BETWEEN 31 AND 60 THEN O.AMOUNT ELSE 0 END) AS TO60,
          SUM(CASE WHEN O.LATE > 60 THEN O.AMOUNT ELSE 0 END) AS OVER60,
          SUM(O.AMOUNT) AS TOTAL
-    FROM OWED O JOIN KEEL.${partner} P ON P.ID = O.PARTY
+    FROM OWED O JOIN ${partner} P ON P.ID = O.PARTY
    GROUP BY P.ID, P.NAME ORDER BY P.NAME, P.ID`;
 route('GET', '/receivables', 'What each customer owes, by days late', {}, () => read(AGED('KLINV', 'KLCUST', 'CUSTID')));
 
 // ---- Purchase orders, receipts and bills ------------------------
 
 const PO = `SELECT O.ID, O.VENDID, C.NAME AS VENDNAME, CHAR(O.ORDERDATE, ISO) AS DATE, O.VENDREF AS REF, O.STATUS,
-    COALESCE((SELECT SUM(${money('L.QTY', 'L.COST')}) FROM KEEL.KLPOLN L WHERE L.POID = O.ID), 0) AS TOTAL,
+    COALESCE((SELECT SUM(${money('L.QTY', 'L.COST')}) FROM KLPOLN L WHERE L.POID = O.ID), 0) AS TOTAL,
     O.CHANGEDBY, CHAR(O.CHANGED) AS CHANGED
-  FROM KEEL.KLPO O JOIN KEEL.KLVEND C ON C.ID = O.VENDID`;
+  FROM KLPO O JOIN KLVEND C ON C.ID = O.VENDID`;
 
 async function getPo(id) {
   const po = await readOne(`${PO} WHERE O.ID = ?`, [id], 'purchase order');
   po.lines = await read(
     `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.COST, L.RECEIVED
-       FROM KEEL.KLPOLN L JOIN KEEL.KLITEM I ON I.ID = L.ITEMID
+       FROM KLPOLN L JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE L.POID = ? ORDER BY L.LINENO`, [id]);
   return po;
 }
@@ -400,17 +400,17 @@ route('POST', '/purchase-orders/:id/cancel', 'Cancel what has not come', { needs
 });
 
 const RECEIPT = `SELECT R.ID, R.POID, C.ID AS VENDID, C.NAME AS VENDNAME, CHAR(R.RCPTDATE, ISO) AS DATE, R.SLIP AS REF,
-    COALESCE((SELECT SUM(N.COST) FROM KEEL.KLRCPTLN N WHERE N.RCPTID = R.ID), 0) AS GOODS,
+    COALESCE((SELECT SUM(N.COST) FROM KLRCPTLN N WHERE N.RCPTID = R.ID), 0) AS GOODS,
     COALESCE(B.ID, 0) AS BILLID, R.RECEIVEDBY
-  FROM KEEL.KLRCPT R JOIN KEEL.KLPO O ON O.ID = R.POID
-  JOIN KEEL.KLVEND C ON C.ID = O.VENDID LEFT JOIN KEEL.KLBILL B ON B.RCPTID = R.ID`;
+  FROM KLRCPT R JOIN KLPO O ON O.ID = R.POID
+  JOIN KLVEND C ON C.ID = O.VENDID LEFT JOIN KLBILL B ON B.RCPTID = R.ID`;
 
 async function getReceipt(id) {
   const receipt = await readOne(`${RECEIPT} WHERE R.ID = ?`, [id], 'receipt');
   receipt.lines = await read(
     `SELECT L.ITEMID, I.SKU, I.NAME, N.QTY, L.COST
-       FROM KEEL.KLRCPTLN N JOIN KEEL.KLPOLN L ON L.POID = N.POID AND L.LINENO = N.LINENO
-       JOIN KEEL.KLITEM I ON I.ID = L.ITEMID
+       FROM KLRCPTLN N JOIN KLPOLN L ON L.POID = N.POID AND L.LINENO = N.LINENO
+       JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE N.RCPTID = ? ORDER BY N.LINENO`, [id]);
   return receipt;
 }
@@ -427,7 +427,7 @@ const BILL = `SELECT V.ID, V.VENDID, C.NAME AS VENDNAME, V.RCPTID, R.POID, V.VEN
     CHAR(V.BILLDATE, ISO) AS DATE, CHAR(V.DUEDATE, ISO) AS DUE,
     CASE WHEN V.PAID < V.TOTAL AND V.DUEDATE < CURRENT DATE THEN 1 ELSE 0 END AS LATE,
     V.GOODS, V.FREIGHT, V.TOTAL, V.PAID, COALESCE(V.ENTRYID, 0) AS ENTRYID, V.POSTEDBY
-  FROM KEEL.KLBILL V JOIN KEEL.KLVEND C ON C.ID = V.VENDID JOIN KEEL.KLRCPT R ON R.ID = V.RCPTID`;
+  FROM KLBILL V JOIN KLVEND C ON C.ID = V.VENDID JOIN KLRCPT R ON R.ID = V.RCPTID`;
 
 async function getBill(id) {
   const bill = await readOne(`${BILL} WHERE V.ID = ?`, [id], 'bill');
@@ -460,14 +460,14 @@ route('GET', '/payables', 'What we owe each vendor, by days late', {}, () => rea
 
 const WORK = `SELECT W.ID, W.ITEMID, I.SKU, I.NAME, W.QTY, CHAR(W.DUEDATE, ISO) AS DATE, W.STATUS, W.DONEQTY, W.COST,
     W.CHANGEDBY, CHAR(W.CHANGED) AS CHANGED
-  FROM KEEL.KLWORK W JOIN KEEL.KLITEM I ON I.ID = W.ITEMID`;
+  FROM KLWORK W JOIN KLITEM I ON I.ID = W.ITEMID`;
 
 async function getWork(id) {
   const work = await readOne(`${WORK} WHERE W.ID = ?`, [id], 'work order');
   work.parts = await read(
     `SELECT P.ID AS ITEMID, P.SKU, P.NAME, T.NEED, COALESCE(K.ONHAND, 0) AS ONHAND
-       FROM KEEL.KLWORKPT T JOIN KEEL.KLITEM P ON P.ID = T.PARTID
-       LEFT JOIN KEEL.KLSTOCK K ON K.ITEMID = P.ID
+       FROM KLWORKPT T JOIN KLITEM P ON P.ID = T.PARTID
+       LEFT JOIN KLSTOCK K ON K.ITEMID = P.ID
       WHERE T.WORKID = ? ORDER BY P.SKU`, [id]);
   return work;
 }
@@ -491,7 +491,7 @@ for (const [name, about, fields] of [
 
 // ---- Accounting -------------------------------------------------
 
-const ACCOUNT = `SELECT ACCTNO, NAME, ACCTTYPE AS TYPE, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KEEL.KLACCT`;
+const ACCOUNT = `SELECT ACCTNO, NAME, ACCTTYPE AS TYPE, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KLACCT`;
 const getAccount = (id) => readOne(`${ACCOUNT} WHERE ACCTNO = ?`, [id], 'account');
 const ACCOUNT_BODY = {
   acctno: number(4), name: text(40), type: text(1, { of: ['A', 'L', 'E', 'I', 'X'], required: true, about: 'A=asset, L=liability, E=equity, I=income, X=expense' }), active: text(1, YES_NO),
@@ -514,20 +514,20 @@ route('PUT', '/accounts/:id', 'Change an account. Send every field', { needs: 'U
   });
 
 const ENTRY = `SELECT E.ID, CHAR(E.ENTRYDATE, ISO) AS DATE, E.DESCR, E.SOURCE, COALESCE(E.REVERSES, 0) AS REVERSES,
-    COALESCE((SELECT MAX(R.ID) FROM KEEL.KLENTRY R WHERE R.REVERSES = E.ID), 0) AS REVERSEDBY, E.POSTEDBY,
-    COALESCE((SELECT SUM(L.AMOUNT) FROM KEEL.KLLINE L WHERE L.ENTRYID = E.ID AND L.AMOUNT > 0), 0) AS TOTAL
-  FROM KEEL.KLENTRY E`;
+    COALESCE((SELECT MAX(R.ID) FROM KLENTRY R WHERE R.REVERSES = E.ID), 0) AS REVERSEDBY, E.POSTEDBY,
+    COALESCE((SELECT SUM(L.AMOUNT) FROM KLLINE L WHERE L.ENTRYID = E.ID AND L.AMOUNT > 0), 0) AS TOTAL
+  FROM KLENTRY E`;
 
 async function getEntry(id) {
   const entry = await readOne(`${ENTRY} WHERE E.ID = ?`, [id], 'journal entry');
   entry.lines = await read(
-    `SELECT L.ACCTNO, A.NAME, L.AMOUNT FROM KEEL.KLLINE L JOIN KEEL.KLACCT A ON A.ACCTNO = L.ACCTNO
+    `SELECT L.ACCTNO, A.NAME, L.AMOUNT FROM KLLINE L JOIN KLACCT A ON A.ACCTNO = L.ACCTNO
       WHERE L.ENTRYID = ? ORDER BY L.LINENO`, [id]);
   return entry;
 }
 
 route('GET', '/entries', 'List journal entries, newest first', { query: { account: 'Only those on this account' } }, ({ query }) => {
-  const only = where(['E.ID IN (SELECT ENTRYID FROM KEEL.KLLINE WHERE ACCTNO = ?)',
+  const only = where(['E.ID IN (SELECT ENTRYID FROM KLLINE WHERE ACCTNO = ?)',
     query.account && /^\d{1,4}$/.test(query.account) ? +query.account : query.account && 0]);
   return read(`${ENTRY} ${only.sql} ORDER BY E.ID DESC LIMIT ${MOST}`, only.params);
 });
@@ -555,7 +555,7 @@ route('GET', '/balances', 'Trial balance: each account\'s balance at the end of 
     if (query.date && !isDate(query.date)) throw new Problem(422, 'Type a date as YYYY-MM-DD.', 'date');
     return read(
       `SELECT A.ACCTNO, A.NAME, A.ACCTTYPE AS TYPE, SUM(L.AMOUNT) AS BALANCE
-         FROM KEEL.KLLINE L JOIN KEEL.KLENTRY E ON E.ID = L.ENTRYID JOIN KEEL.KLACCT A ON A.ACCTNO = L.ACCTNO
+         FROM KLLINE L JOIN KLENTRY E ON E.ID = L.ENTRYID JOIN KLACCT A ON A.ACCTNO = L.ACCTNO
         WHERE E.ENTRYDATE <= ? GROUP BY A.ACCTNO, A.NAME, A.ACCTTYPE HAVING SUM(L.AMOUNT) <> 0 ORDER BY A.ACCTNO`,
       [query.date || await today()]);
   });
@@ -564,7 +564,7 @@ route('GET', '/balances', 'Trial balance: each account\'s balance at the end of 
 
 const USER = `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, COALESCE(U.IBMIUSER, '') AS IBMIUSER, U.ACTIVE,
     CASE WHEN P.PWHASH <> '' THEN 'Y' ELSE 'N' END AS WEB, U.CHANGEDBY, CHAR(U.CHANGED) AS CHANGED
-  FROM KEEL.KLUSER U LEFT JOIN KEEL.KLWEBPW P ON P.USERID = U.ID`;
+  FROM KLUSER U LEFT JOIN KLWEBPW P ON P.USERID = U.ID`;
 const getUser = (id) => readOne(`${USER} WHERE U.ID = ?`, [id], 'user');
 const USER_BODY = {
   username: text(30), name: text(40), role: text(1, { of: ['A', 'U', 'V'], required: true }), ibmiuser: text(10), active: text(1, YES_NO),

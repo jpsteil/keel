@@ -3,9 +3,9 @@
 // web and MCP can all use the same rules.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLCUST_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLCUST_H
 
 dcl-ds rec likeds(customer_t);
 dcl-s  wanted varchar(40);
@@ -31,7 +31,7 @@ dcl-proc cust_get export;
                   postcode, creditlim, taxrate, active, changed,
                   changedby
              into :rec
-             from keel.klcust
+             from klcust
             where id = :rec.id;
   if sqlcode = 100;
     return problem('': 'There is no customer ' + %char(id) + '.');
@@ -74,7 +74,7 @@ dcl-proc cust_save export;
 
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
-      insert into keel.klcust
+      insert into klcust
              (name, contact, phone, email, address, city, region,
               postcode, creditlim, taxrate, active, changedby)
       values (:rec.name, :rec.contact, :rec.phone, :rec.email,
@@ -82,7 +82,7 @@ dcl-proc cust_save export;
               :rec.creditlim, :rec.taxrate, :rec.active,
               :rec.changedby));
   else;
-    exec sql update keel.klcust
+    exec sql update klcust
                 set name = :rec.name, contact = :rec.contact,
                     phone = :rec.phone, email = :rec.email,
                     address = :rec.address, city = :rec.city,
@@ -140,7 +140,7 @@ dcl-proc cust_listOpen export;
     select id, name, contact, phone, email, address, city, region,
            postcode, creditlim, taxrate, active, changed,
            changedby
-      from keel.klcust
+      from klcust
      where :wanted = '' or locate(upper(:wanted), upper(name)) > 0
      order by upper(name), id
      for read only;

@@ -3,15 +3,15 @@
 // shipped from KLORDRR.  The rules and the data are in service programs
 // KLORDRS and KLINVS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLSHIPD workstn extdesc('KEEL/KLSHIPD') extfile(*extdesc)
+dcl-f KLSHIPD workstn extdesc('KLSHIPD') extfile(*extdesc)
       sfile(SPSFL: rrn) sfile(LNSFL: lrrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLORDR_H
-/copy KEEL/QRPGLESRC,KLINV_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLORDR_H
+/copy QRPGLESRC,KLINV_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);

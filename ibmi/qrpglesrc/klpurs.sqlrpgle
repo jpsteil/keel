@@ -2,11 +2,11 @@
 // Keel: purchase orders and their receipts.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
-/copy KEEL/QRPGLESRC,KLITEM_H
-/copy KEEL/QRPGLESRC,KLPUR_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLPUR_H
 
 dcl-ds ord likeds(po_t);
 dcl-ds lin likeds(poline_t);
@@ -36,12 +36,12 @@ dcl-proc po_get export;
   exec sql select o.id, o.vendid, c.name, o.orderdate, o.vendref,
                   o.status,
                   coalesce((select sum(dec(round(l.qty * l.cost, 2), 13, 2))
-                              from keel.klpoln l
+                              from klpoln l
                              where l.poid = o.id), 0),
                   o.changedby, o.changed
              into :ord
-             from keel.klpo o
-             join keel.klvend c on c.id = o.vendid
+             from klpo o
+             join klvend c on c.id = o.vendid
             where o.id = :id
              with nc;
   if sqlcode = 100;
@@ -52,7 +52,7 @@ dcl-proc po_get export;
 
   exec sql declare polines cursor with hold for
     select l.itemid, i.sku, i.name, l.qty, l.cost, l.received
-      from keel.klpoln l join keel.klitem i on i.id = l.itemid
+      from klpoln l join klitem i on i.id = l.itemid
      where l.poid = :id
      order by l.lineno
      for read only
@@ -110,7 +110,7 @@ dcl-proc po_check export;
   po.vendname = '';
   id = po.vendid;
   exec sql select name, active into :name, :active
-             from keel.klvend where id = :id
+             from klvend where id = :id
              with nc;
   if sqlcode < 0;
     return sqlProblem('check the vendor');
@@ -208,14 +208,14 @@ dcl-proc writeOrder;
 
   if ord.id = 0;
     exec sql select id into :ord.id from final table (
-      insert into keel.klpo
+      insert into klpo
              (vendid, orderdate, vendref, changedby)
       values (:ord.vendid, :ord.orderdate, :ord.vendref, :ord.changedby));
     if sqlcode < 0;
       return sqlProblem('save the order');
     endif;
   else;
-    exec sql update keel.klpo
+    exec sql update klpo
                 set vendid = :ord.vendid, orderdate = :ord.orderdate,
                     vendref = :ord.vendref, changedby = :ord.changedby
               where id = :ord.id and changed = :ord.changed
@@ -226,7 +226,7 @@ dcl-proc writeOrder;
     elseif sqlcode < 0;
       return sqlProblem('save the order');
     endif;
-    exec sql select count(*) into :received from keel.klpoln
+    exec sql select count(*) into :received from klpoln
               where poid = :ord.id and received > 0;
     if sqlcode < 0;
       return sqlProblem('check the receipts');
@@ -234,7 +234,7 @@ dcl-proc writeOrder;
       return problem('': 'Part of this order has been received, '
                        + 'so it can''t be changed.');
     endif;
-    exec sql delete from keel.klpoln where poid = :ord.id;
+    exec sql delete from klpoln where poid = :ord.id;
     if sqlcode < 0;
       return sqlProblem('replace the lines');
     endif;
@@ -242,7 +242,7 @@ dcl-proc writeOrder;
 
   for i = 1 to count;
     lin = lines(i);
-    exec sql insert into keel.klpoln
+    exec sql insert into klpoln
                     (poid, lineno, itemid, qty, cost)
              values (:ord.id, :i, :lin.itemid, :lin.qty, :lin.cost);
     if sqlcode < 0;
@@ -267,10 +267,10 @@ dcl-proc po_cancel export;
   who = user_current();
 
   // Partly received, it counts as received, and the rest is dropped
-  exec sql update keel.klpo o
+  exec sql update klpo o
               set changedby = :who,
                   status = case when
-                             (select count(*) from keel.klpoln l
+                             (select count(*) from klpoln l
                                where l.poid = o.id and l.received > 0) > 0
                            then 'R' else 'X' end
             where o.id = :id and o.status = 'O'
@@ -302,11 +302,11 @@ dcl-proc po_listOpen export;
     select o.id, o.vendid, c.name, o.orderdate, o.vendref,
            o.status,
            coalesce((select sum(dec(round(l.qty * l.cost, 2), 13, 2))
-                       from keel.klpoln l
+                       from klpoln l
                       where l.poid = o.id), 0),
            o.changedby, o.changed
-      from keel.klpo o
-      join keel.klvend c on c.id = o.vendid
+      from klpo o
+      join klvend c on c.id = o.vendid
      where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantStatus = ' ' or o.status = :wantStatus)
      order by o.id desc
@@ -391,7 +391,7 @@ dcl-proc writeReceipt;
 
   // Lock the order first, so nobody else receives or changes it meanwhile
   who = shp.receivedby;
-  exec sql update keel.klpo set changedby = :who
+  exec sql update klpo set changedby = :who
             where id = :shp.poid and status = 'O';
   if sqlcode = 100;
     return problem('': 'Only an open order can be received.');
@@ -420,7 +420,7 @@ dcl-proc writeReceipt;
   endif;
 
   exec sql select id, received into :shp.id, :shp.received from final table (
-    insert into keel.klrcpt
+    insert into klrcpt
            (poid, rcptdate, slip, receivedby)
     values (:shp.poid, :shp.rcptdate, :shp.slip, :shp.receivedby));
   if sqlcode < 0;
@@ -442,24 +442,24 @@ dcl-proc writeReceipt;
     if not result.ok;
       return problem('line' + %char(i): result.message);
     endif;
-    exec sql insert into keel.klrcptln (rcptid, poid, lineno, qty, cost)
+    exec sql insert into klrcptln (rcptid, poid, lineno, qty, cost)
              values (:shp.id, :shp.poid, :i, :qty, :value);
     if sqlcode < 0;
       return sqlProblem('save the lines');
     endif;
-    exec sql update keel.klpoln set received = received + :qty
+    exec sql update klpoln set received = received + :qty
               where poid = :shp.poid and lineno = :i;
     if sqlcode < 0;
       return sqlProblem('change the order');
     endif;
   endfor;
 
-  exec sql select count(*) into :left from keel.klpoln
+  exec sql select count(*) into :left from klpoln
             where poid = :shp.poid and received < qty;
   if sqlcode < 0;
     return sqlProblem('check the order');
   elseif left = 0;
-    exec sql update keel.klpo set status = 'R'
+    exec sql update klpo set status = 'R'
               where id = :shp.poid;
     if sqlcode < 0;
       return sqlProblem('close the order');
@@ -485,14 +485,14 @@ dcl-proc rcpt_get export;
   endif;
 
   exec sql select s.id, s.poid, c.name, s.rcptdate, s.slip,
-                  coalesce((select sum(sl.cost) from keel.klrcptln sl
+                  coalesce((select sum(sl.cost) from klrcptln sl
                             where sl.rcptid = s.id), 0),
                   coalesce(v.id, 0), s.receivedby, s.received
              into :shp
-             from keel.klrcpt s
-             join keel.klpo o on o.id = s.poid
-             join keel.klvend c on c.id = o.vendid
-             left join keel.klbill v on v.rcptid = s.id
+             from klrcpt s
+             join klpo o on o.id = s.poid
+             join klvend c on c.id = o.vendid
+             left join klbill v on v.rcptid = s.id
             where s.id = :id
              with nc;
   if sqlcode = 100;
@@ -503,10 +503,10 @@ dcl-proc rcpt_get export;
 
   exec sql declare rcptlines cursor with hold for
     select l.itemid, i.sku, i.name, sl.qty, l.cost, l.received
-      from keel.klrcptln sl
-      join keel.klpoln l on l.poid = sl.poid
+      from klrcptln sl
+      join klpoln l on l.poid = sl.poid
                             and l.lineno = sl.lineno
-      join keel.klitem i on i.id = l.itemid
+      join klitem i on i.id = l.itemid
      where sl.rcptid = :id
      order by sl.lineno
      for read only
@@ -553,13 +553,13 @@ dcl-proc rcpt_listOpen export;
 
   exec sql declare rcptlist cursor with hold for
     select s.id, s.poid, c.name, s.rcptdate, s.slip,
-           coalesce((select sum(sl.cost) from keel.klrcptln sl
+           coalesce((select sum(sl.cost) from klrcptln sl
                      where sl.rcptid = s.id), 0),
            coalesce(v.id, 0), s.receivedby, s.received
-      from keel.klrcpt s
-      join keel.klpo o on o.id = s.poid
-      join keel.klvend c on c.id = o.vendid
-      left join keel.klbill v on v.rcptid = s.id
+      from klrcpt s
+      join klpo o on o.id = s.poid
+      join klvend c on c.id = o.vendid
+      left join klbill v on v.rcptid = s.id
      where :wantAll = 'Y' or v.id is null
      order by s.id desc
      for read only
@@ -590,4 +590,4 @@ dcl-proc rcpt_listClose export;
   exec sql close rcptlist;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C

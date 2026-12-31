@@ -44,7 +44,7 @@ async function findUser(username) {
     `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, P.PWHASH, P.CODEHASH,
             CASE WHEN P.CODEUNTIL > CURRENT TIMESTAMP THEN 'Y' ELSE 'N' END AS CODEOK,
             CASE WHEN P.LOCKUNTIL > CURRENT TIMESTAMP THEN 'Y' ELSE 'N' END AS LOCKED
-       FROM KEEL.KLUSER U JOIN KEEL.KLWEBPW P ON P.USERID = U.ID
+       FROM KLUSER U JOIN KLWEBPW P ON P.USERID = U.ID
       WHERE U.USERNAME = ? AND U.ACTIVE = 'Y'`, [username.trim().toLowerCase()]);
   return row && { ...row, id: Number(row.id) };
 }
@@ -52,7 +52,7 @@ async function findUser(username) {
 // Counted before the check, so that trying many at once doesn't help
 async function countTry(userId) {
   const counted = await db.change(
-    `UPDATE KEEL.KLWEBPW
+    `UPDATE KLWEBPW
         SET FAILS = CASE WHEN LOCKUNTIL IS NOT NULL THEN 1 ELSE FAILS + 1 END,
             LOCKUNTIL = CASE WHEN LOCKUNTIL IS NULL AND FAILS + 1 >= ${MAX_FAILS}
                              THEN CURRENT TIMESTAMP + ${LOCK_MINUTES} MINUTES END
@@ -63,13 +63,13 @@ async function countTry(userId) {
 async function startSession(userId, kind, name, expires) {
   const secret = (kind === 'T' ? 'keel_' : '') + crypto.randomBytes(32).toString('hex');
   await db.change(
-    `INSERT INTO KEEL.KLSESS (HASH, USERID, KIND, NAME, EXPIRES)
+    `INSERT INTO KLSESS (HASH, USERID, KIND, NAME, EXPIRES)
      VALUES (?, ?, ?, ?, CURRENT TIMESTAMP + ${expires})`, [sha256(secret), userId, kind, name]);
   return secret;
 }
 
 async function signIn(username, password) {
-  await db.change('DELETE FROM KEEL.KLSESS WHERE EXPIRES < CURRENT TIMESTAMP');
+  await db.change('DELETE FROM KLSESS WHERE EXPIRES < CURRENT TIMESTAMP');
   const user = await findUser(username);
   if (user && user.locked === 'Y') throw new Problem(429, LOCKED);
   if (user) await countTry(user.id);
@@ -77,7 +77,7 @@ async function signIn(username, password) {
   if (!user || !user.pwhash || !good) {
     throw new Problem(401, 'That user name and password don\'t go together.', 'password');
   }
-  await db.change('UPDATE KEEL.KLWEBPW SET FAILS = 0, LOCKUNTIL = NULL WHERE USERID = ?', [user.id]);
+  await db.change('UPDATE KLWEBPW SET FAILS = 0, LOCKUNTIL = NULL WHERE USERID = ?', [user.id]);
   return startSession(user.id, 'S', '', `${SESSION_HOURS} HOURS`);
 }
 
@@ -97,11 +97,11 @@ async function setPassword(username, code, password) {
     throw new Problem(401, 'That code doesn\'t work for this user. Codes last a day and work once.', 'code');
   }
   const used = await db.change(
-    `UPDATE KEEL.KLWEBPW
+    `UPDATE KLWEBPW
         SET PWHASH = ?, CODEHASH = '', CODEUNTIL = NULL, FAILS = 0, LOCKUNTIL = NULL
       WHERE USERID = ? AND CODEHASH = ?`, [await hashPassword(password), user.id, user.codehash]);
   if (used !== 1) throw new Problem(401, 'That code was just used.', 'code');
-  await db.change('DELETE FROM KEEL.KLSESS WHERE USERID = ?', [user.id]);
+  await db.change('DELETE FROM KLSESS WHERE USERID = ?', [user.id]);
   return startSession(user.id, 'S', '', `${SESSION_HOURS} HOURS`);
 }
 
@@ -109,11 +109,11 @@ async function whoIs(secret) {
   if (!secret || secret.length > 100) return null;
   const [row] = await db.query(
     `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, S.KIND, S.ID AS SESSION
-       FROM KEEL.KLSESS S JOIN KEEL.KLUSER U ON U.ID = S.USERID
+       FROM KLSESS S JOIN KLUSER U ON U.ID = S.USERID
       WHERE S.HASH = ? AND S.EXPIRES > CURRENT TIMESTAMP AND U.ACTIVE = 'Y'`, [sha256(secret)]);
   return row ? { ...row, id: +row.id, session: +row.session } : null;
 }
 
-const signOut = (user) => db.change('DELETE FROM KEEL.KLSESS WHERE ID = ?', [user.session]);
+const signOut = (user) => db.change('DELETE FROM KLSESS WHERE ID = ?', [user.session]);
 
 module.exports = { SESSION_HOURS, signIn, setPassword, whoIs, signOut, startSession };

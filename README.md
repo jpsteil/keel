@@ -44,7 +44,7 @@ It listens on 127.0.0.1 port 8410 inside IBM i only, because it has no encryptio
 
 Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts.
 
-Settings are environment variables: KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
+Settings are environment variables, or lines in a file `keel.env` in the same folder: KEEL_LIB (Keel's library, KEEL if left out), KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
 
 The API is described at http://127.0.0.1:8410/api/openapi.json. A program signs in with a token, made on the web page under your name, and can do what you can:
 
@@ -60,7 +60,7 @@ The tool works as you, with your role: a view-only user's token can only look. `
 
 ## 5250
 
-On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
+On a 5250 screen: `KEEL`, or `YOURLIB/KEEL` if its library isn't in your library list. The command puts it there while Keel is open.
 
 ## Source
 
@@ -71,12 +71,14 @@ On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
 
 ## Build on IBM i
 
+Keel goes in a library called KEEL. To use another, put `KEEL_LIB=MYLIB` in a file `keel.env` next to `build.sh`, and in the web server's folder too. No source names the library.
+
 Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`).
 
 ## Test
 
 On IBM i, in the web folder:
 
-    node test/live.js
+    KEEL_LIB=MYLIB node test/live.js
 
 This tries the whole API and MCP server against the real tables and programs, on port 8411. It removes the users it makes, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.

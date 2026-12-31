@@ -5,3 +5,4 @@ node_modules/
 keel.log
 keel.pid
 samples.json
+keel.env

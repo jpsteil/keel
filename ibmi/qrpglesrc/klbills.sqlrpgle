@@ -2,10 +2,10 @@
 // Keel: bills from vendors, and paying them.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
-/copy KEEL/QRPGLESRC,KLBILL_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLBILL_H
 
 dcl-ds rec likeds(bill_t);
 dcl-ds old likeds(due_t);
@@ -31,9 +31,9 @@ dcl-proc bill_get export;
                   v.billdate, v.duedate, v.goods, v.freight, v.total, v.paid,
                   coalesce(v.entryid, 0), v.postedby, v.posted
              into :rec
-             from keel.klbill v
-             join keel.klvend c on c.id = v.vendid
-             join keel.klrcpt s on s.id = v.rcptid
+             from klbill v
+             join klvend c on c.id = v.vendid
+             join klrcpt s on s.id = v.rcptid
             where v.id = :id
              with nc;
   if sqlcode = 100;
@@ -108,19 +108,19 @@ dcl-proc writeBill;
   dcl-s expected packed(13: 2);
 
   exec sql select o.vendid, c.name, c.terms, s.poid,
-                  coalesce((select sum(sl.cost) from keel.klrcptln sl
+                  coalesce((select sum(sl.cost) from klrcptln sl
                              where sl.rcptid = s.id), 0)
              into :rec.vendid, :rec.vendname, :terms, :rec.poid, :expected
-             from keel.klrcpt s
-             join keel.klpo o on o.id = s.poid
-             join keel.klvend c on c.id = o.vendid
+             from klrcpt s
+             join klpo o on o.id = s.poid
+             join klvend c on c.id = o.vendid
             where s.id = :rec.rcptid;
   if sqlcode = 100;
     return problem('': 'There is no receipt ' + %char(rec.rcptid) + '.');
   elseif sqlcode < 0;
     return sqlProblem('read the receipt');
   endif;
-  exec sql select count(*) into :taken from keel.klbill
+  exec sql select count(*) into :taken from klbill
             where vendid = :rec.vendid and vendref = :rec.vendref;
   if sqlcode < 0;
     return sqlProblem('check the bill number');
@@ -132,7 +132,7 @@ dcl-proc writeBill;
   rec.total = rec.goods + rec.freight;
 
   exec sql select id into :rec.id from final table (
-    insert into keel.klbill
+    insert into klbill
            (vendid, rcptid, vendref, billdate, duedate, goods, freight,
             total, postedby)
     values (:rec.vendid, :rec.rcptid, :rec.vendref, :rec.billdate,
@@ -162,7 +162,7 @@ dcl-proc writeBill;
     return result;
   endif;
   rec.entryid = entry.id;
-  exec sql update keel.klbill set entryid = :rec.entryid
+  exec sql update klbill set entryid = :rec.entryid
             where id = :rec.id;
   if sqlcode < 0;
     return sqlProblem('finish the bill');
@@ -232,7 +232,7 @@ dcl-proc writePayment;
   dcl-s note varchar(20);
 
   // Only up to what is owed, even if two people pay it at once
-  exec sql update keel.klbill set paid = paid + :amount
+  exec sql update klbill set paid = paid + :amount
             where id = :id and paid + :amount <= total;
   if sqlcode < 0;
     return sqlProblem('pay the bill');
@@ -273,7 +273,7 @@ dcl-proc writePayment;
   endif;
 
   who = user_current();
-  exec sql insert into keel.klvpay
+  exec sql insert into klvpay
                   (billid, paydate, amount, ref, entryid, postedby)
            values (:id, :paydate, :amount, :note, :entry.id, :who);
   if sqlcode < 0;
@@ -304,9 +304,9 @@ dcl-proc bill_listOpen export;
     select v.id, v.vendid, c.name, v.rcptid, s.poid, v.vendref,
            v.billdate, v.duedate, v.goods, v.freight, v.total, v.paid,
            coalesce(v.entryid, 0), v.postedby, v.posted
-      from keel.klbill v
-      join keel.klvend c on c.id = v.vendid
-      join keel.klrcpt s on s.id = v.rcptid
+      from klbill v
+      join klvend c on c.id = v.vendid
+      join klrcpt s on s.id = v.rcptid
      where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantAll = 'Y' or v.paid < v.total)
      order by v.id desc
@@ -352,7 +352,7 @@ dcl-proc bill_agedOpen export;
     with owed as (
       select vendid, total - paid as amount,
              days(current date) - days(duedate) as late
-        from keel.klbill
+        from klbill
        where paid < total)
     select c.id, c.name,
            dec(sum(case when o.late <= 0 then o.amount else 0 end), 15, 2),
@@ -363,7 +363,7 @@ dcl-proc bill_agedOpen export;
            dec(sum(case when o.late > 60 then o.amount else 0 end), 15, 2),
            dec(sum(o.amount), 15, 2)
       from owed o
-      join keel.klvend c on c.id = o.vendid
+      join klvend c on c.id = o.vendid
      group by c.id, c.name
      order by c.name, c.id
      for read only
@@ -394,4 +394,4 @@ dcl-proc bill_agedClose export;
   exec sql close oldbills;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C

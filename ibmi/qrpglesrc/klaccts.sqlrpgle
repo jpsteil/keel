@@ -2,9 +2,9 @@
 // Keel: accounts, journal entries and balances.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
 
 dcl-ds acc likeds(account_t);
 dcl-ds ent likeds(entry_t);
@@ -31,7 +31,7 @@ dcl-proc acct_get export;
   acc.acctno = acctno;
   exec sql select acctno, name, accttype, active, changedby, changed
              into :acc
-             from keel.klacct where acctno = :acc.acctno
+             from klacct where acctno = :acc.acctno
              with nc;
   if sqlcode = 100;
     return problem('acctno': 'There is no account ' + %char(acctno) + '.');
@@ -75,7 +75,7 @@ dcl-proc acct_save export;
   endif;
 
   if isNew;
-    exec sql insert into keel.klacct
+    exec sql insert into klacct
                     (acctno, name, accttype, active, changedby)
              values (:acc.acctno, :acc.name, :acc.type, :acc.active,
                      :acc.changedby)
@@ -86,10 +86,10 @@ dcl-proc acct_save export;
     endif;
   else;
     exec sql select accttype,
-                    (select count(*) from keel.klline l
+                    (select count(*) from klline l
                       where l.acctno = a.acctno)
                into :oldType, :used
-               from keel.klacct a where a.acctno = :acc.acctno
+               from klacct a where a.acctno = :acc.acctno
                with nc;
     if sqlcode = 100;
       return problem('acctno': 'There is no account '
@@ -101,7 +101,7 @@ dcl-proc acct_save export;
                            + 'must stay ' + oldType + '.');
     endif;
 
-    exec sql update keel.klacct
+    exec sql update klacct
                 set name = :acc.name, accttype = :acc.type,
                     active = :acc.active, changedby = :acc.changedby
               where acctno = :acc.acctno and changed = :acc.changed
@@ -130,7 +130,7 @@ dcl-proc acct_listOpen export;
 
   exec sql declare acctlist cursor with hold for
     select acctno, name, accttype, active, changedby, changed
-      from keel.klacct
+      from klacct
      order by acctno
      for read only
      with nc;
@@ -323,7 +323,7 @@ dcl-proc check;
       why = 'Type an account number.';
     else;
       exec sql select name, active into :name, :active
-                 from keel.klacct where acctno = :acctno
+                 from klacct where acctno = :acctno
                  with nc;
       if sqlcode < 0;
         return sqlProblem('check the accounts');
@@ -403,7 +403,7 @@ dcl-proc addEntry;
   ent.postedby = user_current();
 
   exec sql select id, posted into :ent.id, :ent.posted from final table (
-    insert into keel.klentry
+    insert into klentry
            (entrydate, descr, source, reverses, postedby)
     values (:ent.entrydate, :ent.descr, :ent.source,
             nullif(:ent.reverses, 0), :ent.postedby));
@@ -415,7 +415,7 @@ dcl-proc addEntry;
 
   for i = 1 to count;
     lin = lines(i);
-    exec sql insert into keel.klline (entryid, lineno, acctno, amount)
+    exec sql insert into klline (entryid, lineno, acctno, amount)
              values (:ent.id, :i, :lin.acctno, :lin.amount);
     if sqlcode < 0;
       return sqlProblem('save the lines');
@@ -446,13 +446,13 @@ dcl-proc acct_entryGet export;
   ent.id = id;
   exec sql select e.id, e.entrydate, e.descr, e.source,
                   coalesce(e.reverses, 0),
-                  coalesce((select r.id from keel.klentry r
+                  coalesce((select r.id from klentry r
                              where r.reverses = e.id), 0),
                   e.postedby, e.posted,
-                  coalesce((select sum(l.amount) from keel.klline l
+                  coalesce((select sum(l.amount) from klline l
                              where l.entryid = e.id and l.amount > 0), 0)
              into :ent
-             from keel.klentry e where e.id = :ent.id
+             from klentry e where e.id = :ent.id
              with nc;
   if sqlcode = 100;
     return problem('': 'There is no entry ' + %char(id) + '.');
@@ -462,7 +462,7 @@ dcl-proc acct_entryGet export;
 
   exec sql declare linelist cursor with hold for
     select l.acctno, a.name, l.amount
-      from keel.klline l join keel.klacct a on a.acctno = l.acctno
+      from klline l join klacct a on a.acctno = l.acctno
      where l.entryid = :ent.id
      order by l.lineno
      for read only
@@ -504,12 +504,12 @@ dcl-proc acct_entryOpen export;
   exec sql declare entrylist cursor with hold for
     select e.id, e.entrydate, e.descr, e.source,
            coalesce(e.reverses, 0),
-           coalesce((select r.id from keel.klentry r
+           coalesce((select r.id from klentry r
                       where r.reverses = e.id), 0),
            e.postedby, e.posted,
-           coalesce((select sum(l.amount) from keel.klline l
+           coalesce((select sum(l.amount) from klline l
                       where l.entryid = e.id and l.amount > 0), 0)
-      from keel.klentry e
+      from klentry e
      order by e.entrydate desc, e.id desc
      for read only
      with nc;
@@ -553,9 +553,9 @@ dcl-proc acct_balOpen export;
 
   exec sql declare ballist cursor with hold for
     select a.acctno, a.name, a.accttype, sum(l.amount)
-      from keel.klacct a
-      join keel.klline l on l.acctno = a.acctno
-      join keel.klentry e on e.id = l.entryid
+      from klacct a
+      join klline l on l.acctno = a.acctno
+      join klentry e on e.id = l.entryid
      where e.entrydate <= :asOf
      group by a.acctno, a.name, a.accttype
     having sum(l.amount) <> 0

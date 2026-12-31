@@ -4,13 +4,24 @@
 
 const { dbconn, dbstmt } = require('idb-connector');
 
+// Where Keel's tables and procedures are
+const LIBRARY = (process.env.KEEL_LIB || 'KEEL').toUpperCase();
+if (!/^[A-Z$#@][A-Z0-9$#@_]{0,9}$/.test(LIBRARY)) throw new Error('KEEL_LIB isn\'t the name of a library.');
+const SETUP = [`SET SCHEMA ${LIBRARY}`, `SET PATH = SYSTEM PATH, ${LIBRARY}`];
+
 let conn = null;
 let last = Promise.resolve();
 
-function connection() {
+async function connection() {
   if (!conn) {
     conn = new dbconn();
-    conn.conn('*LOCAL');
+    try {
+      conn.conn('*LOCAL');
+      for (const sql of SETUP) await runOn(conn, sql, [], false);
+    } catch (error) {
+      reset();
+      throw error;
+    }
   }
   return conn;
 }
@@ -25,8 +36,8 @@ function step(call) {
     call((out, error) => (error ? reject(error) : resolve(out))));
 }
 
-async function run(sql, params, wantsRows) {
-  const stmt = new dbstmt(connection());
+async function runOn(where, sql, params, wantsRows) {
+  const stmt = new dbstmt(where);
   try {
     await new Promise((ok, no) => stmt.prepare(sql, (e) => (e ? no(e) : ok())));
     if (params.length) {
@@ -45,7 +56,7 @@ async function run(sql, params, wantsRows) {
 function queued(sql, params, wantsRows) {
   const mine = last.then(async () => {
     try {
-      return await run(sql, params, wantsRows);
+      return await runOn(await connection(), sql, params, wantsRows);
     } catch (error) {
       // 08 is a lost connection. The next statement gets a new one
       if (/SQLSTATE=(08|HY)/.test(error.message)) reset();

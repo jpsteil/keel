@@ -2,10 +2,10 @@
 // Keel: invoices and payments.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
-/copy KEEL/QRPGLESRC,KLINV_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLINV_H
 
 dcl-c DAYS_TO_PAY 30;
 
@@ -33,9 +33,9 @@ dcl-proc inv_get export;
                   v.duedate, v.goods, v.freight, v.tax, v.total, v.paid,
                   coalesce(v.entryid, 0), v.postedby, v.posted
              into :rec
-             from keel.klinv v
-             join keel.klcust c on c.id = v.custid
-             join keel.klship s on s.id = v.shipid
+             from klinv v
+             join klcust c on c.id = v.custid
+             join klship s on s.id = v.shipid
             where v.id = :id
              with nc;
   if sqlcode = 100;
@@ -97,16 +97,16 @@ dcl-proc writeInvoice;
 
   exec sql select o.custid, o.taxrate, s.freight, s.orderid,
                   coalesce((select sum(dec(round(sl.qty * l.price, 2), 13, 2))
-                              from keel.klshipln sl
-                              join keel.klordln l
+                              from klshipln sl
+                              join klordln l
                                 on l.orderid = sl.orderid
                                and l.lineno = sl.lineno
                              where sl.shipid = s.id), 0),
                   s.shipdate
              into :rec.custid, :rate, :rec.freight, :rec.orderid,
                   :rec.goods, :shipdate
-             from keel.klship s
-             join keel.klorder o on o.id = s.orderid
+             from klship s
+             join klorder o on o.id = s.orderid
             where s.id = :rec.shipid;
   if sqlcode = 100;
     return problem('': 'There is no shipment ' + %char(rec.shipid) + '.');
@@ -120,7 +120,7 @@ dcl-proc writeInvoice;
   rec.total = rec.goods + rec.freight + rec.tax;
 
   exec sql select id into :rec.id from final table (
-    insert into keel.klinv
+    insert into klinv
            (custid, shipid, invdate, duedate, goods, freight, tax, total,
             postedby)
     values (:rec.custid, :rec.shipid, :rec.invdate, :rec.duedate,
@@ -149,7 +149,7 @@ dcl-proc writeInvoice;
     return result;
   endif;
   rec.entryid = entry.id;
-  exec sql update keel.klinv set entryid = :rec.entryid
+  exec sql update klinv set entryid = :rec.entryid
             where id = :rec.id;
   if sqlcode < 0;
     return sqlProblem('finish the invoice');
@@ -219,7 +219,7 @@ dcl-proc writePayment;
   dcl-s note varchar(20);
 
   // Only up to what is owed, even if two people take payments at once
-  exec sql update keel.klinv set paid = paid + :amount
+  exec sql update klinv set paid = paid + :amount
             where id = :id and paid + :amount <= total;
   if sqlcode < 0;
     return sqlProblem('pay the invoice');
@@ -260,7 +260,7 @@ dcl-proc writePayment;
   endif;
 
   who = user_current();
-  exec sql insert into keel.klpay
+  exec sql insert into klpay
                   (invid, paydate, amount, ref, entryid, postedby)
            values (:id, :paydate, :amount, :note, :entry.id, :who);
   if sqlcode < 0;
@@ -291,9 +291,9 @@ dcl-proc inv_listOpen export;
     select v.id, v.custid, c.name, v.shipid, s.orderid, v.invdate,
            v.duedate, v.goods, v.freight, v.tax, v.total, v.paid,
            coalesce(v.entryid, 0), v.postedby, v.posted
-      from keel.klinv v
-      join keel.klcust c on c.id = v.custid
-      join keel.klship s on s.id = v.shipid
+      from klinv v
+      join klcust c on c.id = v.custid
+      join klship s on s.id = v.shipid
      where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantAll = 'Y' or v.paid < v.total)
      order by v.id desc
@@ -339,7 +339,7 @@ dcl-proc inv_agedOpen export;
     with owed as (
       select custid, total - paid as amount,
              days(current date) - days(duedate) as late
-        from keel.klinv
+        from klinv
        where paid < total)
     select c.id, c.name,
            dec(sum(case when o.late <= 0 then o.amount else 0 end), 15, 2),
@@ -350,7 +350,7 @@ dcl-proc inv_agedOpen export;
            dec(sum(case when o.late > 60 then o.amount else 0 end), 15, 2),
            dec(sum(o.amount), 15, 2)
       from owed o
-      join keel.klcust c on c.id = o.custid
+      join klcust c on c.id = o.custid
      group by c.id, c.name
      order by c.name, c.id
      for read only
@@ -381,4 +381,4 @@ dcl-proc inv_agedClose export;
   exec sql close agedlist;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C

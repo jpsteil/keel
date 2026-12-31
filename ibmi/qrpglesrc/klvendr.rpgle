@@ -2,14 +2,14 @@
 // Keel: vendors on a 5250 screen.  Only the screens are here: the
 // rules and the data are in service program KLVENDS.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
-        bnddir('KEEL/KEEL');
+        bnddir('KEEL');
 
-dcl-f KLVENDD workstn extdesc('KEEL/KLVENDD') extfile(*extdesc)
+dcl-f KLVENDD workstn extdesc('KLVENDD') extfile(*extdesc)
       sfile(CUSFL: rrn) indds(ind);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLVEND_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLVEND_H
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);

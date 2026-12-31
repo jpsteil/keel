@@ -2,11 +2,11 @@
 // Keel: sales orders and their shipments.  No screens here.
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
-/copy KEEL/QRPGLESRC,KLCOMM_H
-/copy KEEL/QRPGLESRC,KLUSER_H
-/copy KEEL/QRPGLESRC,KLACCT_H
-/copy KEEL/QRPGLESRC,KLITEM_H
-/copy KEEL/QRPGLESRC,KLORDR_H
+/copy QRPGLESRC,KLCOMM_H
+/copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLITEM_H
+/copy QRPGLESRC,KLORDR_H
 
 dcl-ds ord likeds(order_t);
 dcl-ds lin likeds(ordline_t);
@@ -36,12 +36,12 @@ dcl-proc order_get export;
   exec sql select o.id, o.custid, c.name, o.orderdate, o.ponumber,
                   o.status, o.taxrate,
                   coalesce((select sum(dec(round(l.qty * l.price, 2), 13, 2))
-                              from keel.klordln l
+                              from klordln l
                              where l.orderid = o.id), 0),
                   o.changedby, o.changed
              into :ord
-             from keel.klorder o
-             join keel.klcust c on c.id = o.custid
+             from klorder o
+             join klcust c on c.id = o.custid
             where o.id = :id
              with nc;
   if sqlcode = 100;
@@ -52,7 +52,7 @@ dcl-proc order_get export;
 
   exec sql declare ordlines cursor with hold for
     select l.itemid, i.sku, i.name, l.qty, l.price, l.shipped
-      from keel.klordln l join keel.klitem i on i.id = l.itemid
+      from klordln l join klitem i on i.id = l.itemid
      where l.orderid = :id
      order by l.lineno
      for read only
@@ -111,7 +111,7 @@ dcl-proc order_check export;
   order.custname = '';
   id = order.custid;
   exec sql select name, taxrate, active into :name, :rate, :active
-             from keel.klcust where id = :id
+             from klcust where id = :id
              with nc;
   if sqlcode < 0;
     return sqlProblem('check the customer');
@@ -215,7 +215,7 @@ dcl-proc writeOrder;
 
   if ord.id = 0;
     exec sql select id into :ord.id from final table (
-      insert into keel.klorder
+      insert into klorder
              (custid, orderdate, ponumber, status, taxrate, changedby)
       values (:ord.custid, :ord.orderdate, :ord.ponumber, :ord.status,
               :ord.taxrate, :ord.changedby));
@@ -223,7 +223,7 @@ dcl-proc writeOrder;
       return sqlProblem('save the order');
     endif;
   else;
-    exec sql update keel.klorder
+    exec sql update klorder
                 set custid = :ord.custid, orderdate = :ord.orderdate,
                     ponumber = :ord.ponumber, status = :ord.status,
                     taxrate = :ord.taxrate, changedby = :ord.changedby
@@ -235,7 +235,7 @@ dcl-proc writeOrder;
     elseif sqlcode < 0;
       return sqlProblem('save the order');
     endif;
-    exec sql select count(*) into :shipped from keel.klordln
+    exec sql select count(*) into :shipped from klordln
               where orderid = :ord.id and shipped > 0;
     if sqlcode < 0;
       return sqlProblem('check the shipments');
@@ -243,7 +243,7 @@ dcl-proc writeOrder;
       return problem('': 'Part of this order has shipped, so it can''t '
                        + 'be changed.');
     endif;
-    exec sql delete from keel.klordln where orderid = :ord.id;
+    exec sql delete from klordln where orderid = :ord.id;
     if sqlcode < 0;
       return sqlProblem('replace the lines');
     endif;
@@ -251,7 +251,7 @@ dcl-proc writeOrder;
 
   for i = 1 to count;
     lin = lines(i);
-    exec sql insert into keel.klordln
+    exec sql insert into klordln
                     (orderid, lineno, itemid, qty, price)
              values (:ord.id, :i, :lin.itemid, :lin.qty, :lin.price);
     if sqlcode < 0;
@@ -273,13 +273,13 @@ dcl-proc creditStatus;
   dcl-s thisOne packed(15: 2);
 
   // Lock the customer, so that two orders at once can't both squeeze in
-  exec sql select creditlim into :limit from keel.klcust
+  exec sql select creditlim into :limit from klcust
             where id = :ord.custid with rs use and keep exclusive locks;
   if sqlcode < 0;
     return sqlProblem('read the credit limit');
   endif;
   exec sql select coalesce(sum(total - paid), 0) into :owed
-             from keel.klinv where custid = :ord.custid;
+             from klinv where custid = :ord.custid;
   if sqlcode < 0;
     return sqlProblem('add up the invoices');
   endif;
@@ -292,11 +292,11 @@ dcl-proc creditStatus;
                     * (dec(100, 3, 0) + o.taxrate)), 0)
                   / dec(100, 3, 0), 2), 15, 2)
              into :onOrder
-             from keel.klorder o
-             join keel.klordln l on l.orderid = o.id
+             from klorder o
+             join klordln l on l.orderid = o.id
              left join (select sl.orderid, sl.lineno, sum(sl.qty) as billed
-                          from keel.klshipln sl
-                          join keel.klinv v on v.shipid = sl.shipid
+                          from klshipln sl
+                          join klinv v on v.shipid = sl.shipid
                          group by sl.orderid, sl.lineno) b
                     on b.orderid = l.orderid and b.lineno = l.lineno
             where o.custid = :ord.custid and o.id <> :ord.id
@@ -328,10 +328,10 @@ dcl-proc order_cancel export;
   who = user_current();
 
   // Partly shipped, it counts as shipped, and the rest is dropped
-  exec sql update keel.klorder o
+  exec sql update klorder o
               set changedby = :who,
                   status = case when
-                             (select count(*) from keel.klordln l
+                             (select count(*) from klordln l
                                where l.orderid = o.id and l.shipped > 0) > 0
                            then 'S' else 'X' end
             where o.id = :id and o.status in ('O', 'H')
@@ -359,7 +359,7 @@ dcl-proc order_release export;
   endif;
   who = user_current();
 
-  exec sql update keel.klorder set status = 'O', changedby = :who
+  exec sql update klorder set status = 'O', changedby = :who
             where id = :id and status = 'H'
              with nc;
   if sqlcode = 100;
@@ -389,11 +389,11 @@ dcl-proc order_listOpen export;
     select o.id, o.custid, c.name, o.orderdate, o.ponumber,
            o.status, o.taxrate,
            coalesce((select sum(dec(round(l.qty * l.price, 2), 13, 2))
-                       from keel.klordln l
+                       from klordln l
                       where l.orderid = o.id), 0),
            o.changedby, o.changed
-      from keel.klorder o
-      join keel.klcust c on c.id = o.custid
+      from klorder o
+      join klcust c on c.id = o.custid
      where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
        and (:wantStatus = ' ' or o.status = :wantStatus)
      order by o.id desc
@@ -481,7 +481,7 @@ dcl-proc writeShipment;
 
   // Lock the order first, so nobody else ships or changes it meanwhile
   who = shp.shippedby;
-  exec sql update keel.klorder set changedby = :who
+  exec sql update klorder set changedby = :who
             where id = :shp.orderid and status = 'O';
   if sqlcode = 100;
     return problem('': 'Only an open order can be shipped.');
@@ -510,7 +510,7 @@ dcl-proc writeShipment;
   endif;
 
   exec sql select id, shipped into :shp.id, :shp.shipped from final table (
-    insert into keel.klship
+    insert into klship
            (orderid, shipdate, carrier, tracking, freight, shippedby)
     values (:shp.orderid, :shp.shipdate, :shp.carrier, :shp.tracking,
             :shp.freight, :shp.shippedby));
@@ -530,24 +530,24 @@ dcl-proc writeShipment;
       return problem('line' + %char(i): result.message);
     endif;
     value = -value;
-    exec sql insert into keel.klshipln (shipid, orderid, lineno, qty, cost)
+    exec sql insert into klshipln (shipid, orderid, lineno, qty, cost)
              values (:shp.id, :shp.orderid, :i, :qty, :value);
     if sqlcode < 0;
       return sqlProblem('save the lines');
     endif;
-    exec sql update keel.klordln set shipped = shipped + :qty
+    exec sql update klordln set shipped = shipped + :qty
               where orderid = :shp.orderid and lineno = :i;
     if sqlcode < 0;
       return sqlProblem('change the order');
     endif;
   endfor;
 
-  exec sql select count(*) into :left from keel.klordln
+  exec sql select count(*) into :left from klordln
             where orderid = :shp.orderid and shipped < qty;
   if sqlcode < 0;
     return sqlProblem('check the order');
   elseif left = 0;
-    exec sql update keel.klorder set status = 'S'
+    exec sql update klorder set status = 'S'
               where id = :shp.orderid;
     if sqlcode < 0;
       return sqlProblem('close the order');
@@ -576,10 +576,10 @@ dcl-proc ship_get export;
                   s.tracking, s.freight, coalesce(v.id, 0),
                   s.shippedby, s.shipped
              into :shp
-             from keel.klship s
-             join keel.klorder o on o.id = s.orderid
-             join keel.klcust c on c.id = o.custid
-             left join keel.klinv v on v.shipid = s.id
+             from klship s
+             join klorder o on o.id = s.orderid
+             join klcust c on c.id = o.custid
+             left join klinv v on v.shipid = s.id
             where s.id = :id
              with nc;
   if sqlcode = 100;
@@ -590,10 +590,10 @@ dcl-proc ship_get export;
 
   exec sql declare shiplines cursor with hold for
     select l.itemid, i.sku, i.name, sl.qty, l.price, l.shipped
-      from keel.klshipln sl
-      join keel.klordln l on l.orderid = sl.orderid
+      from klshipln sl
+      join klordln l on l.orderid = sl.orderid
                             and l.lineno = sl.lineno
-      join keel.klitem i on i.id = l.itemid
+      join klitem i on i.id = l.itemid
      where sl.shipid = :id
      order by sl.lineno
      for read only
@@ -642,10 +642,10 @@ dcl-proc ship_listOpen export;
     select s.id, s.orderid, c.name, s.shipdate, s.carrier,
            s.tracking, s.freight, coalesce(v.id, 0),
            s.shippedby, s.shipped
-      from keel.klship s
-      join keel.klorder o on o.id = s.orderid
-      join keel.klcust c on c.id = o.custid
-      left join keel.klinv v on v.shipid = s.id
+      from klship s
+      join klorder o on o.id = s.orderid
+      join klcust c on c.id = o.custid
+      left join klinv v on v.shipid = s.id
      where :wantAll = 'Y' or v.id is null
      order by s.id desc
      for read only
@@ -676,4 +676,4 @@ dcl-proc ship_listClose export;
   exec sql close shiplist;
 end-proc;
 
-/copy KEEL/QRPGLESRC,KLRSLT_C
+/copy QRPGLESRC,KLRSLT_C
