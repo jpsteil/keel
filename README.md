@@ -1,6 +1,6 @@
 # Keel
 
-A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. Users, customers and accounting are built so far.
+A small ERP on IBM i: customers, accounting, inventory, sales, distribution, invoicing and manufacturing. Users, customers and accounting are built and tested. The rest is written and its source compiles, but it hasn't been built or run yet.
 
 The rules for each part are in an RPG service program on IBM i, with no screens in it. Everything else calls it:
 
@@ -16,6 +16,15 @@ Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu b
 ## Accounting
 
 Service program KLACCTS holds the rules for accounts, journal entries and balances. An entry must balance, is saved with its lines or not at all, and can't be changed once posted, only reversed. The 5250 screens are KLACCTR (accounts), KLJRNLR (journal entries, F4 lists accounts) and KLTRBALR (trial balance).
+
+## Items, orders, invoices and work orders
+
+- KLITEMS: items and stock (KLITEMR). There is one stock location, and stock is valued at average cost. Every movement of value posts a journal entry.
+- KLORDRS: sales orders (KLORDRR) and shipments (KLSHIPR). An order that takes the customer over their credit limit is saved on hold, and only an administrator can release it. An order can ship in parts, and can't be changed once some of it has shipped.
+- KLINVS: invoices and payments (KLINVR), and who owes what by age (KLAGER). There is one invoice for each shipment, due in 30 days. Tax is on the goods, not the freight. There are no credit notes yet.
+- KLWORKS: parts lists (KLBOMR) and work orders (KLWORKR). All of an order's parts are issued together, and their cost goes to the items made.
+
+KLPICKR is the F4 window for customers and items that these screens share.
 
 ## The web part is being replaced
 
@@ -51,7 +60,11 @@ On a 5250 screen: `CALL KEEL/KLMENUR`
 - `sql/`: the tables and procedures.
 - `keel/`: the web page, REST API and MCP server.
 
-Compile display files with `CHRID(*JOBCCSID)`, or `@` is wrong on a US terminal. After changing KLCUSTS, compile the module, then run CRTSRVPGM with `EXPORT(*SRCFILE) SRCFILE(KEEL/QCLSRC) SRCMBR(KLCUSTS) BNDSRVPGM((KEEL/KLUSERS))`. KLACCTS is built the same way, with its module compiled `COMMIT(*CHG)`. KLUSERS is too, without BNDSRVPGM. All three are in binding directory KEEL.
+- `build.sh`: builds it all on IBM i.
+
+## Build on IBM i
+
+Copy `build.sh` and `sql/` to a folder on IBM i, then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`), and procedure KLCUST_SAVE is made with `sql/klcust_save.sql`.
 
 ## Test
 

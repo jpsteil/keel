@@ -1,0 +1,175 @@
+     A* Keel: items and stock.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R ITSFL                     SFL
+     A            SID            9S 0H
+     A            SERR           1A  H
+     A            SOPT           1A  B  8  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SSKU          20A  O  8  6
+     A            SNAME         24A  O  8 27
+     A            SONHAND       11Y 3O  8 52EDTCDE(1)
+     A            SUNIT          6A  O  8 67
+     A            SLOW           3A  O  8 74COLOR(RED)
+     A            SACTIVE        1A  O  8 79
+     A          R ITCTL                     SFLCTL(ITSFL)
+     A                                      SFLSIZ(0014)
+     A                                      SFLPAG(0013)
+     A                                      OVERLAY
+     A                                      CA06(06)
+     A                                      CA07(07)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLITEMR'
+     A            CTITLE        26A  O  1 29COLOR(WHT)
+     A                                  3  3'Search . . . . . . .'
+     A            CSEARCH       30A  B  3 25DSPATR(UL)
+     A                                  4  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  5  5'2=Change  5=Display  6=Receive  7=Co-
+     A                                      unt  8=Movements  9=Parts list'
+     A                                      COLOR(BLU)
+     A                                  7  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  7  6'Item'
+     A                                      COLOR(WHT)
+     A                                  7 27'Name'
+     A                                      COLOR(WHT)
+     A                                  7 58'In stock'
+     A                                      COLOR(WHT)
+     A                                  7 67'Unit'
+     A                                      COLOR(WHT)
+     A                                  7 77'Act'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F6=Add   F7=Low stock or a-
+     A                                      ll   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  One item
+     A          R ITPNL
+     A                                  1  3'KLITEMR'
+     A            PTITLE        24A  O  1 30COLOR(WHT)
+     A                                  3  3'Item  . . . .'
+     A            PSKU          20A  B  3 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  70                                  DSPATR(RI PC)
+     A                                  4  3'Name  . . . .'
+     A            PNAME         40A  B  4 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  71                                  DSPATR(RI PC)
+     A                                  6  3'Unit  . . . .'
+     A            PUNIT          6A  B  6 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  72                                  DSPATR(RI PC)
+     A                                  6 34'Such as EA, BOX or KG'
+     A                                  7  3'Type  . . . .'
+     A            PTYPE          1A  B  7 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  73                                  DSPATR(RI PC)
+     A                                  7 34'B=Bought   M=Made here'
+     A                                  8  3'Price . . . .'
+     A            PPRICE         9Y 2B  8 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  74                                  DSPATR(RI PC)
+     A                                  9  3'Reorder at  .'
+     A            PREORD         9Y 3B  9 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  75                                  DSPATR(RI PC)
+     A                                  9 34'Low when stock is at or under this'
+     A                                 10  3'Active  . . .'
+     A            PACTIVE        1A  B 10 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  76                                  DSPATR(RI PC)
+     A                                 10 34'Y or N'
+     A  51                             12  3'In stock  . .'
+     A  51        PONHAND       13Y 3O 12 18EDTCDE(1)
+     A  51                             13  3'Value . . . .'
+     A  51        PVALUE        13Y 2O 13 18EDTCDE(1)
+     A  51                             14  3'Average cost.'
+     A  51        PCOST         13Y 4O 14 18EDTCDE(1)
+     A  51                             16  3'Last changed.'
+     A  51        PCHG          52A  O 16 18
+     A            PKEYS         60A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  Receive or count
+     A          R STPNL
+     A                                  1  3'KLITEMR'
+     A            TTITLE        24A  O  1 30COLOR(WHT)
+     A                                  3  3'Item  . . . .'
+     A            TITEM         60A  O  3 18
+     A                                  4  3'In stock now.'
+     A            TONHAND       13Y 3O  4 18EDTCDE(1)
+     A            TLABEL        13A  O  6  3
+     A            TQTY           9Y 3B  6 18EDTCDE(3)DSPATR(UL)
+     A  70                                  DSPATR(RI PC)
+     A                                  7  3'Unit cost . .'
+     A            TCOST          9Y 4B  7 18EDTCDE(3)DSPATR(UL)
+     A  71                                  DSPATR(RI PC)
+     A            THINT         40A  O  7 34
+     A                                  8  3'Date  . . . .'
+     A            TDATE         10A  B  8 18DSPATR(UL)
+     A  72                                  DSPATR(RI PC)
+     A                                  8 34'YYYY-MM-DD'
+     A            TREFLBL       13A  O  9  3
+     A            TREF          20A  B  9 18DSPATR(UL)
+     A  73                                  DSPATR(RI PC)
+     A                                 22  3'Enter=Save   F3=Exit   F12=Cancel'
+     A                                      COLOR(BLU)
+     A            TMSG          76A  O 23  3COLOR(RED)
+     A*  Movements
+     A          R MVSFL                     SFL
+     A            MDATE         10A  O  6  3
+     A            MKIND          9A  O  6 14
+     A            MQTY           9Y 3O  6 24EDTCDE(J)
+     A            MVALUE        11Y 2O  6 38EDTCDE(J)
+     A            MREF          20A  O  6 54
+     A            MENTRY         6Y 0O  6 75EDTCDE(Z)
+     A          R MVCTL                     SFLCTL(MVSFL)
+     A                                      SFLSIZ(0015)
+     A                                      SFLPAG(0014)
+     A                                      OVERLAY
+     A  34                                  SFLDSP
+     A N35                                  SFLDSPCTL
+     A  35                                  SFLCLR
+     A  36                                  SFLEND(*MORE)
+     A                                  1  3'KLITEMR'
+     A                                  1 29'Keel - Stock movements'
+     A                                      COLOR(WHT)
+     A            MITEM         60A  O  3  3
+     A                                  5  3'Date'
+     A                                      COLOR(WHT)
+     A                                  5 14'What'
+     A                                      COLOR(WHT)
+     A                                  5 29'Quantity'
+     A                                      COLOR(WHT)
+     A                                  5 47'Value'
+     A                                      COLOR(WHT)
+     A                                  5 54'Reference'
+     A                                      COLOR(WHT)
+     A                                  5 76'Entry'
+     A                                      COLOR(WHT)
+     A          R MVFOOT
+     A                                 22  3'Enter=Continue   F3=Exit   F12=Cance-
+     A                                      l'
+     A                                      COLOR(BLU)
+     A            MMSG          76A  O 23  3COLOR(WHT)

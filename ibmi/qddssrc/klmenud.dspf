@@ -15,9 +15,15 @@
      A  51                              8  6'2. Accounts'
      A  51                              9  6'3. Journal entries'
      A  51                             10  6'4. Trial balance'
-     A  52                             12  6'8. Keel users'
-     A                                 20  3'Selection . .'
-     A            CHOICE         2A  B 20 18DSPATR(UL)
+     A  51                             12  6'5. Items and stock'
+     A  51                             13  6'6. Sales orders'
+     A  51                             14  6'7. Shipments'
+     A  51                             15  6'8. Invoices'
+     A  51                             16  6'9. Work orders'
+     A  51                             17  5'10. Who owes what'
+     A  52                             19  5'20. Keel users'
+     A                                 21  3'Selection . .'
+     A            CHOICE         2A  B 21 18DSPATR(UL)
      A  40                                  DSPATR(RI PC)
      A                                 22  3'F3=Exit   F12=Cancel'
      A                                      COLOR(BLU)

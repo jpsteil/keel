@@ -5,6 +5,18 @@
 
 dcl-c ACCT_MAXLINES 40;
 
+// The accounts that the other parts of Keel post to
+dcl-c ACCT_CASH       1000;
+dcl-c ACCT_RECEIVABLE 1100;
+dcl-c ACCT_INVENTORY  1200;
+dcl-c ACCT_WIP        1250;
+dcl-c ACCT_TAX        2100;
+dcl-c ACCT_UNBILLED   2200;
+dcl-c ACCT_SALES      4000;
+dcl-c ACCT_FREIGHT    4200;
+dcl-c ACCT_COGS       5000;
+dcl-c ACCT_ADJUST     5100;
+
 dcl-ds account_t qualified template;
   acctno    int(10);          // 1000 to 9999
   name      varchar(40);
@@ -71,6 +83,14 @@ end-pr;
 // Checks and saves the entry and its lines, all or nothing.  Entry.id
 // comes back.  A posted entry can't be changed, only reversed
 dcl-pr acct_post likeds(result_t);
+  entry likeds(entry_t);
+  lines likeds(line_t) dim(40);
+  count int(10) value;
+end-pr;
+
+// The same, as part of a larger change: the caller commits it, or rolls
+// back if anything went wrong.  For Keel's other service programs
+dcl-pr acct_add likeds(result_t);
   entry likeds(entry_t);
   lines likeds(line_t) dim(40);
   count int(10) value;

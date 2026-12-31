@@ -1,0 +1,96 @@
+     A* Keel: shipments.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R SPSFL                     SFL
+     A            SERR           1A  H
+     A            SOPT           1A  B  7  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SID            6Y 0O  7  6EDTCDE(Z)
+     A            SDATE         10A  O  7 16
+     A            SORDER         6Y 0O  7 28EDTCDE(Z)
+     A            SCUST         30A  O  7 37
+     A            SINV           6Y 0O  7 70EDTCDE(Z)
+     A          R SPCTL                     SFLCTL(SPSFL)
+     A                                      SFLSIZ(0015)
+     A                                      SFLPAG(0014)
+     A                                      OVERLAY
+     A                                      CA07(07)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLSHIPR'
+     A            CTITLE        30A  O  1 28COLOR(WHT)
+     A                                  3  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  4  5'5=Display   7=Invoice'
+     A                                      COLOR(BLU)
+     A                                  6  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  6  6'Shipment'
+     A                                      COLOR(WHT)
+     A                                  6 16'Date'
+     A                                      COLOR(WHT)
+     A                                  6 29'Order'
+     A                                      COLOR(WHT)
+     A                                  6 37'Customer'
+     A                                      COLOR(WHT)
+     A                                  6 69'Invoice'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F7=To invoice or all   F12-
+     A                                      =Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A*  One shipment, and invoicing it
+     A          R LNSFL                     SFL
+     A            LSKU          20A  O 11  3
+     A            LNAME         26A  O 11 25
+     A            LQTY           9Y 3O 11 53EDTCDE(1)
+     A            LPRICE         9Y 2O 11 67EDTCDE(1)
+     A          R LNCTL                     SFLCTL(LNSFL)
+     A                                      SFLSIZ(0009)
+     A                                      SFLPAG(0008)
+     A                                      OVERLAY
+     A  52                                  CF10(10)
+     A  34                                  SFLDSP
+     A N35                                  SFLDSPCTL
+     A  35                                  SFLCLR
+     A  36                                  SFLEND(*MORE)
+     A                                  1  3'KLSHIPR'
+     A            PTITLE        30A  O  1 28COLOR(WHT)
+     A                                  3  3'Customer  . .'
+     A            PCUST         40A  O  3 18
+     A                                  4  3'Shipped . . .'
+     A            PSHIPPED      60A  O  4 18
+     A                                  5  3'Carrier . . .'
+     A            PCARRIER      20A  O  5 18
+     A                                  6  3'Tracking  . .'
+     A            PTRACK        30A  O  6 18
+     A                                  7  3'Freight . . .'
+     A            PFREIGHT       9Y 2O  7 18EDTCDE(1)
+     A  52                              8  3'Invoice date.'
+     A  52        PDATE         10A  B  8 18DSPATR(UL)
+     A  70                                  DSPATR(RI PC)
+     A  52                              8 30'YYYY-MM-DD'
+     A                                 10  3'Item'
+     A                                      COLOR(WHT)
+     A                                 10 25'Name'
+     A                                      COLOR(WHT)
+     A                                 10 56'Quantity'
+     A                                      COLOR(WHT)
+     A                                 10 74'Price'
+     A                                      COLOR(WHT)
+     A          R LNFOOT
+     A            PKEYS         76A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

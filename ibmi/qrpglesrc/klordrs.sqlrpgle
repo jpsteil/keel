@@ -1,0 +1,675 @@
+**free
+// Keel: sales orders and their shipments.  No screens here.
+ctl-opt nomain option(*srcstmt: *nodebugio);
+
+/copy KEEL/QRPGLESRC,KLCOMM_H
+/copy KEEL/QRPGLESRC,KLUSER_H
+/copy KEEL/QRPGLESRC,KLACCT_H
+/copy KEEL/QRPGLESRC,KLITEM_H
+/copy KEEL/QRPGLESRC,KLORDR_H
+
+dcl-ds ord likeds(order_t);
+dcl-ds lin likeds(ordline_t);
+dcl-ds shp likeds(ship_t);
+dcl-s wanted     varchar(40);
+dcl-s wantStatus char(1);
+dcl-s wantAll    char(1);
+
+exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+
+// ---------------------------------------------------------------
+dcl-proc order_get export;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    order likeds(order_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+
+  exec sql select o.id, o.custid, c.name, o.orderdate, o.ponumber,
+                  o.status, o.taxrate,
+                  coalesce((select sum(dec(round(l.qty * l.price, 2), 13, 2))
+                              from keel.klordln l
+                             where l.orderid = o.id), 0),
+                  o.changedby, o.changed
+             into :ord
+             from keel.klorder o
+             join keel.klcust c on c.id = o.custid
+            where o.id = :id
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'There is no order ' + %char(id) + '.');
+  elseif sqlcode < 0;
+    return sqlProblem('read the order');
+  endif;
+
+  exec sql declare ordlines cursor with hold for
+    select l.itemid, i.sku, i.name, l.qty, l.price, l.shipped
+      from keel.klordln l join keel.klitem i on i.id = l.itemid
+     where l.orderid = :id
+     order by l.lineno
+     for read only
+     with nc;
+
+  exec sql close ordlines;
+  exec sql open ordlines;
+  if sqlcode < 0;
+    return sqlProblem('read the lines');
+  endif;
+  dow count < ORDER_MAXLINES;
+    exec sql fetch ordlines into :lin;
+    if sqlcode < 0;
+      result = sqlProblem('read the lines');
+      exec sql close ordlines;
+      return result;
+    elseif sqlcode = 100;
+      leave;
+    endif;
+    count += 1;
+    lines(count) = lin;
+  enddo;
+  exec sql close ordlines;
+
+  order = ord;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc order_check export;
+  dcl-pi *n likeds(result_t);
+    order likeds(order_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-ds first  likeds(result_t);
+  dcl-ds result likeds(result_t);
+  dcl-ds item   likeds(item_t);
+  dcl-s i      int(10);
+  dcl-s id     int(10);
+  dcl-s name   varchar(40);
+  dcl-s rate   packed(5: 3);
+  dcl-s active char(1);
+  dcl-s amount packed(13: 2);
+  dcl-s total  packed(15: 2) inz(0);
+
+  first = user_may('C');
+  if not first.ok;
+    return first;
+  elseif count < 0 or count > ORDER_MAXLINES;
+    return problem('': 'An order can have up to '
+                     + %char(ORDER_MAXLINES) + ' lines.');
+  endif;
+
+  order.ponumber = %trim(order.ponumber);
+  order.custname = '';
+  id = order.custid;
+  exec sql select name, taxrate, active into :name, :rate, :active
+             from keel.klcust where id = :id
+             with nc;
+  if sqlcode < 0;
+    return sqlProblem('check the customer');
+  elseif sqlcode = 100;
+    first = problem('custid': 'There is no such customer. Press F4 for '
+                            + 'a list.');
+  else;
+    order.custname = name;
+    order.taxrate = rate;
+    if active <> 'Y';
+      first = problem('custid': 'That customer is not active.');
+    endif;
+  endif;
+  if first.ok and (order.orderdate < d'2000-01-01'
+                or order.orderdate > %date() + %years(1));
+    first = problem('orderdate': 'Check the date.');
+  endif;
+
+  for i = 1 to count;
+    lines(i).name = '';
+    result = item_find(lines(i).sku: item);
+    if result.ok;
+      lines(i).itemid = item.id;
+      lines(i).sku = item.sku;
+      lines(i).name = item.name;
+      if item.active <> 'Y';
+        result = problem('': 'Item ' + item.sku + ' is not active.');
+      elseif lines(i).qty <= 0;
+        result = problem('': 'Type a quantity above 0.');
+      elseif lines(i).price < 0;
+        result = problem('': 'The price can''t be below 0.');
+      else;
+        monitor;
+          eval(h) amount = lines(i).qty * lines(i).price;
+          total += amount;
+        on-error;
+          result = problem('': 'That line''s total is too large.');
+        endmon;
+      endif;
+    endif;
+    if not result.ok and first.ok;
+      first = problem('line' + %char(i): result.message);
+    endif;
+  endfor;
+
+  if not first.ok;
+    return first;
+  elseif count = 0;
+    return problem('': 'An order needs at least one line.');
+  elseif total > 999999999.99;
+    return problem('': 'The total is too large.');
+  endif;
+  order.total = total;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc order_save export;
+  dcl-pi *n likeds(result_t);
+    order likeds(order_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = order_check(order: lines: count);
+  if not result.ok;
+    return result;
+  endif;
+
+  ord = order;
+  result = writeOrder(lines: count);
+  if result.ok;
+    exec sql commit;
+    if sqlcode < 0;
+      result = sqlProblem('finish the order');
+    endif;
+  endif;
+  if not result.ok;
+    exec sql rollback;
+    return result;
+  endif;
+  return order_get(ord.id: order: lines: count);
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc writeOrder;
+  dcl-pi *n likeds(result_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s i       int(10);
+  dcl-s shipped int(10);
+
+  result = creditStatus();
+  if not result.ok;
+    return result;
+  endif;
+  ord.changedby = user_current();
+
+  if ord.id = 0;
+    exec sql select id into :ord.id from final table (
+      insert into keel.klorder
+             (custid, orderdate, ponumber, status, taxrate, changedby)
+      values (:ord.custid, :ord.orderdate, :ord.ponumber, :ord.status,
+              :ord.taxrate, :ord.changedby));
+    if sqlcode < 0;
+      return sqlProblem('save the order');
+    endif;
+  else;
+    exec sql update keel.klorder
+                set custid = :ord.custid, orderdate = :ord.orderdate,
+                    ponumber = :ord.ponumber, status = :ord.status,
+                    taxrate = :ord.taxrate, changedby = :ord.changedby
+              where id = :ord.id and changed = :ord.changed
+                and status in ('O', 'H');
+    if sqlcode = 100;
+      return problem('': 'This order was changed, shipped or cancelled. '
+                       + 'Open it again.');
+    elseif sqlcode < 0;
+      return sqlProblem('save the order');
+    endif;
+    exec sql select count(*) into :shipped from keel.klordln
+              where orderid = :ord.id and shipped > 0;
+    if sqlcode < 0;
+      return sqlProblem('check the shipments');
+    elseif shipped > 0;
+      return problem('': 'Part of this order has shipped, so it can''t '
+                       + 'be changed.');
+    endif;
+    exec sql delete from keel.klordln where orderid = :ord.id;
+    if sqlcode < 0;
+      return sqlProblem('replace the lines');
+    endif;
+  endif;
+
+  for i = 1 to count;
+    lin = lines(i);
+    exec sql insert into keel.klordln
+                    (orderid, lineno, itemid, qty, price)
+             values (:ord.id, :i, :lin.itemid, :lin.qty, :lin.price);
+    if sqlcode < 0;
+      return sqlProblem('save the lines');
+    endif;
+  endfor;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// Open or on hold: what the customer owes, plus what is on order and not
+// invoiced yet, plus this order, against the credit limit
+// ---------------------------------------------------------------
+dcl-proc creditStatus;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-s limit   packed(11: 2);
+  dcl-s owed    packed(15: 2);
+  dcl-s onOrder packed(15: 2);
+  dcl-s thisOne packed(15: 2);
+
+  // Lock the customer, so that two orders at once can't both squeeze in
+  exec sql select creditlim into :limit from keel.klcust
+            where id = :ord.custid with rs use and keep exclusive locks;
+  if sqlcode < 0;
+    return sqlProblem('read the credit limit');
+  endif;
+  exec sql select coalesce(sum(total - paid), 0) into :owed
+             from keel.klinv where custid = :ord.custid;
+  if sqlcode < 0;
+    return sqlProblem('add up the invoices');
+  endif;
+  exec sql select coalesce(sum(
+                    (case when o.status = 'S' then l.shipped else l.qty end
+                     - coalesce(b.billed, 0))
+                    * l.price * (1 + o.taxrate / 100)), 0)
+             into :onOrder
+             from keel.klorder o
+             join keel.klordln l on l.orderid = o.id
+             left join (select sl.orderid, sl.lineno, sum(sl.qty) as billed
+                          from keel.klshipln sl
+                          join keel.klinv v on v.shipid = sl.shipid
+                         group by sl.orderid, sl.lineno) b
+                    on b.orderid = l.orderid and b.lineno = l.lineno
+            where o.custid = :ord.custid and o.id <> :ord.id
+              and o.status in ('O', 'S');
+  if sqlcode < 0;
+    return sqlProblem('add up the orders');
+  endif;
+
+  eval(h) thisOne = ord.total * (1 + ord.taxrate / 100);
+  ord.status = 'O';
+  if owed + onOrder + thisOne > limit;
+    ord.status = 'H';
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc order_cancel export;
+  dcl-pi *n likeds(result_t);
+    id int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s who varchar(30);
+
+  result = user_may('C');
+  if not result.ok;
+    return result;
+  endif;
+  who = user_current();
+
+  // Partly shipped, it counts as shipped, and the rest is dropped
+  exec sql update keel.klorder o
+              set changedby = :who,
+                  status = case when
+                             (select count(*) from keel.klordln l
+                               where l.orderid = o.id and l.shipped > 0) > 0
+                           then 'S' else 'X' end
+            where o.id = :id and o.status in ('O', 'H')
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'Only an open order, or one on hold, can be '
+                     + 'cancelled.');
+  elseif sqlcode < 0;
+    return sqlProblem('cancel the order');
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc order_release export;
+  dcl-pi *n likeds(result_t);
+    id int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s who varchar(30);
+
+  result = user_may('A');
+  if not result.ok;
+    return result;
+  endif;
+  who = user_current();
+
+  exec sql update keel.klorder set status = 'O', changedby = :who
+            where id = :id and status = 'H'
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'That order is not on hold.');
+  elseif sqlcode < 0;
+    return sqlProblem('release the order');
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc order_listOpen export;
+  dcl-pi *n likeds(result_t);
+    search varchar(40) const;
+    status char(1) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+  wanted = %upper(%trim(search));
+  wantStatus = status;
+
+  exec sql declare ordlist cursor with hold for
+    select o.id, o.custid, c.name, o.orderdate, o.ponumber,
+           o.status, o.taxrate,
+           coalesce((select sum(dec(round(l.qty * l.price, 2), 13, 2))
+                       from keel.klordln l
+                      where l.orderid = o.id), 0),
+           o.changedby, o.changed
+      from keel.klorder o
+      join keel.klcust c on c.id = o.custid
+     where (:wanted = '' or locate(:wanted, upper(c.name)) > 0)
+       and (:wantStatus = ' ' or o.status = :wantStatus)
+     order by o.id desc
+     for read only
+     with nc;
+
+  exec sql close ordlist;
+  exec sql open ordlist;
+  if sqlcode < 0;
+    return sqlProblem('list the orders');
+  endif;
+  return fine();
+end-proc;
+
+dcl-proc order_listNext export;
+  dcl-pi *n ind;
+    order likeds(order_t);
+  end-pi;
+
+  exec sql fetch ordlist into :ord;
+  if sqlcode < 0 or sqlcode = 100;
+    return *off;
+  endif;
+  order = ord;
+  return *on;
+end-proc;
+
+dcl-proc order_listClose export;
+  exec sql close ordlist;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc ship_post export;
+  dcl-pi *n likeds(result_t);
+    ship likeds(ship_t);
+    qtys packed(13: 3) dim(40);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('C');
+  if not result.ok;
+    return result;
+  elseif ship.freight < 0;
+    return problem('freight': 'The freight can''t be below 0.');
+  elseif ship.shipdate < d'2000-01-01'
+      or ship.shipdate > %date() + %years(1);
+    return problem('shipdate': 'Check the date.');
+  endif;
+
+  shp = ship;
+  shp.id = 0;
+  shp.carrier   = %trim(shp.carrier);
+  shp.tracking  = %trim(shp.tracking);
+  shp.shippedby = user_current();
+  result = writeShipment(qtys);
+  if result.ok;
+    exec sql commit;
+    if sqlcode < 0;
+      result = sqlProblem('finish the shipment');
+    endif;
+  endif;
+  if not result.ok;
+    exec sql rollback;
+    return result;
+  endif;
+  ship = shp;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc writeShipment;
+  dcl-pi *n likeds(result_t);
+    qtys packed(13: 3) dim(40);
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-ds order  likeds(order_t);
+  dcl-ds lines  likeds(ordline_t) dim(40);
+  dcl-s count int(10);
+  dcl-s i     int(10);
+  dcl-s some  ind inz(*off);
+  dcl-s left  int(10);
+  dcl-s qty   packed(13: 3);
+  dcl-s value packed(13: 2);
+  dcl-s who   varchar(30);
+
+  // Lock the order first, so nobody else ships or changes it meanwhile
+  who = shp.shippedby;
+  exec sql update keel.klorder set changedby = :who
+            where id = :shp.orderid and status = 'O';
+  if sqlcode = 100;
+    return problem('': 'Only an open order can be shipped.');
+  elseif sqlcode < 0;
+    return sqlProblem('lock the order');
+  endif;
+  result = order_get(shp.orderid: order: lines: count);
+  if not result.ok;
+    return result;
+  endif;
+  shp.custname = order.custname;
+
+  for i = 1 to count;
+    if qtys(i) < 0;
+      return problem('line' + %char(i): 'A quantity can''t be below 0.');
+    elseif qtys(i) > lines(i).qty - lines(i).shipped;
+      return problem('line' + %char(i): 'Only '
+             + %char(lines(i).qty - lines(i).shipped) + ' of '
+             + lines(i).sku + ' are left to ship.');
+    elseif qtys(i) > 0;
+      some = *on;
+    endif;
+  endfor;
+  if not some;
+    return problem('': 'Type how many to ship.');
+  endif;
+
+  exec sql select id, shipped into :shp.id, :shp.shipped from final table (
+    insert into keel.klship
+           (orderid, shipdate, carrier, tracking, freight, shippedby)
+    values (:shp.orderid, :shp.shipdate, :shp.carrier, :shp.tracking,
+            :shp.freight, :shp.shippedby));
+  if sqlcode < 0;
+    return sqlProblem('save the shipment');
+  endif;
+
+  for i = 1 to count;
+    qty = qtys(i);
+    if qty = 0;
+      iter;
+    endif;
+    value = 0;
+    result = item_move(lines(i).itemid: 'S': -qty: value: shp.shipdate:
+                       'Shipment ' + %char(shp.id): ACCT_COGS);
+    if not result.ok;
+      return problem('line' + %char(i): result.message);
+    endif;
+    value = -value;
+    exec sql insert into keel.klshipln (shipid, orderid, lineno, qty, cost)
+             values (:shp.id, :shp.orderid, :i, :qty, :value);
+    if sqlcode < 0;
+      return sqlProblem('save the lines');
+    endif;
+    exec sql update keel.klordln set shipped = shipped + :qty
+              where orderid = :shp.orderid and lineno = :i;
+    if sqlcode < 0;
+      return sqlProblem('change the order');
+    endif;
+  endfor;
+
+  exec sql select count(*) into :left from keel.klordln
+            where orderid = :shp.orderid and shipped < qty;
+  if sqlcode < 0;
+    return sqlProblem('check the order');
+  elseif left = 0;
+    exec sql update keel.klorder set status = 'S'
+              where id = :shp.orderid;
+    if sqlcode < 0;
+      return sqlProblem('close the order');
+    endif;
+  endif;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc ship_get export;
+  dcl-pi *n likeds(result_t);
+    id    int(10) value;
+    ship  likeds(ship_t);
+    lines likeds(ordline_t) dim(40);
+    count int(10);
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  count = 0;
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+
+  exec sql select s.id, s.orderid, c.name, s.shipdate, s.carrier,
+                  s.tracking, s.freight, coalesce(v.id, 0),
+                  s.shippedby, s.shipped
+             into :shp
+             from keel.klship s
+             join keel.klorder o on o.id = s.orderid
+             join keel.klcust c on c.id = o.custid
+             left join keel.klinv v on v.shipid = s.id
+            where s.id = :id
+             with nc;
+  if sqlcode = 100;
+    return problem('': 'There is no shipment ' + %char(id) + '.');
+  elseif sqlcode < 0;
+    return sqlProblem('read the shipment');
+  endif;
+
+  exec sql declare shiplines cursor with hold for
+    select l.itemid, i.sku, i.name, sl.qty, l.price, l.shipped
+      from keel.klshipln sl
+      join keel.klordln l on l.orderid = sl.orderid
+                            and l.lineno = sl.lineno
+      join keel.klitem i on i.id = l.itemid
+     where sl.shipid = :id
+     order by sl.lineno
+     for read only
+     with nc;
+
+  exec sql close shiplines;
+  exec sql open shiplines;
+  if sqlcode < 0;
+    return sqlProblem('read the lines');
+  endif;
+  dow count < ORDER_MAXLINES;
+    exec sql fetch shiplines into :lin;
+    if sqlcode < 0;
+      result = sqlProblem('read the lines');
+      exec sql close shiplines;
+      return result;
+    elseif sqlcode = 100;
+      leave;
+    endif;
+    count += 1;
+    lines(count) = lin;
+  enddo;
+  exec sql close shiplines;
+
+  ship = shp;
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc ship_listOpen export;
+  dcl-pi *n likeds(result_t);
+    toInvoice ind value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('V');
+  if not result.ok;
+    return result;
+  endif;
+  wantAll = 'Y';
+  if toInvoice;
+    wantAll = 'N';
+  endif;
+
+  exec sql declare shiplist cursor with hold for
+    select s.id, s.orderid, c.name, s.shipdate, s.carrier,
+           s.tracking, s.freight, coalesce(v.id, 0),
+           s.shippedby, s.shipped
+      from keel.klship s
+      join keel.klorder o on o.id = s.orderid
+      join keel.klcust c on c.id = o.custid
+      left join keel.klinv v on v.shipid = s.id
+     where :wantAll = 'Y' or v.id is null
+     order by s.id desc
+     for read only
+     with nc;
+
+  exec sql close shiplist;
+  exec sql open shiplist;
+  if sqlcode < 0;
+    return sqlProblem('list the shipments');
+  endif;
+  return fine();
+end-proc;
+
+dcl-proc ship_listNext export;
+  dcl-pi *n ind;
+    ship likeds(ship_t);
+  end-pi;
+
+  exec sql fetch shiplist into :shp;
+  if sqlcode < 0 or sqlcode = 100;
+    return *off;
+  endif;
+  ship = shp;
+  return *on;
+end-proc;
+
+dcl-proc ship_listClose export;
+  exec sql close shiplist;
+end-proc;
+
+/copy KEEL/QRPGLESRC,KLRSLT_C

@@ -1,0 +1,46 @@
+     A* Keel: an item's parts list.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R LNSFL                     SFL
+     A            LSKU          20A  B  7  3
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  41                                  DSPATR(RI)
+     A  45                                  DSPATR(PC)
+     A            LNAME         36A  O  7 25
+     A            LQTY           9Y 4B  7 63EDTCDE(4)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  42                                  DSPATR(RI)
+     A  44                                  DSPATR(PC)
+     A          R LNCTL                     SFLCTL(LNSFL)
+     A                                      SFLSIZ(0013)
+     A                                      SFLPAG(0012)
+     A                                      OVERLAY
+     A N50                                  CF04(04)
+     A                                      SFLCSRRRN(&LCSRRRN)
+     A  34                                  SFLDSP
+     A N35                                  SFLDSPCTL
+     A  35                                  SFLCLR
+     A  36                                  SFLEND(*MORE)
+     A            LTOPREC        4S 0H      SFLRCDNBR
+     A            LCSRRRN        5S 0H
+     A                                  1  3'KLBOMR'
+     A                                  1 32'Keel - Parts list'
+     A                                      COLOR(WHT)
+     A                                  3  3'To make one'
+     A            PITEM         62A  O  3 16
+     A                                  6  3'Part'
+     A                                      COLOR(WHT)
+     A                                  6 25'Name'
+     A                                      COLOR(WHT)
+     A                                  6 65'Quantity'
+     A                                      COLOR(WHT)
+     A          R LNFOOT
+     A            PKEYS         76A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

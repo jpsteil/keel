@@ -202,6 +202,28 @@ dcl-proc acct_post export;
 end-proc;
 
 // ---------------------------------------------------------------
+dcl-proc acct_add export;
+  dcl-pi *n likeds(result_t);
+    entry likeds(entry_t);
+    lines likeds(line_t) dim(40);
+    count int(10) value;
+  end-pi;
+  dcl-ds result likeds(result_t);
+
+  result = user_may('C');
+  if not result.ok;
+    return result;
+  endif;
+
+  entry.reverses = 0;
+  result = check(entry: lines: count: *off);
+  if not result.ok;
+    return result;
+  endif;
+  return addEntry(entry: lines: count);
+end-proc;
+
+// ---------------------------------------------------------------
 dcl-proc acct_reverse export;
   dcl-pi *n likeds(result_t);
     id        int(10) value;
@@ -330,7 +352,7 @@ dcl-proc check;
   elseif debits <> credits;
     return problem('': 'Debits and credits differ by '
                      + %char(%abs(debits - credits)) + '.');
-  elseif debits > 99999999999.99;
+  elseif debits > 999999999.99;
     return problem('': 'The total is too large.');
   endif;
   entry.total = debits;
@@ -346,7 +368,30 @@ dcl-proc write;
     lines likeds(line_t) dim(40);
     count int(10) value;
   end-pi;
-  dcl-ds failure likeds(result_t);
+  dcl-ds result likeds(result_t);
+
+  result = addEntry(entry: lines: count);
+  if result.ok;
+    exec sql commit;
+    if sqlcode < 0;
+      result = sqlProblem('finish the entry');
+    endif;
+  endif;
+  if not result.ok;
+    exec sql rollback;
+  endif;
+  return result;
+end-proc;
+
+// ---------------------------------------------------------------
+// The same, but the caller commits, or rolls back after a problem
+// ---------------------------------------------------------------
+dcl-proc addEntry;
+  dcl-pi *n likeds(result_t);
+    entry likeds(entry_t);
+    lines likeds(line_t) dim(40);
+    count int(10) value;
+  end-pi;
   dcl-s i int(10);
 
   ent = entry;
@@ -359,13 +404,9 @@ dcl-proc write;
     values (:ent.entrydate, :ent.descr, :ent.source,
             nullif(:ent.reverses, 0), :ent.postedby));
   if sqlcode = -803;
-    failure = problem('': 'Someone else has just reversed this entry.');
-    exec sql rollback;
-    return failure;
+    return problem('': 'Someone else has just reversed this entry.');
   elseif sqlcode < 0 or sqlcode = 100;
-    failure = sqlProblem('save the entry');
-    exec sql rollback;
-    return failure;
+    return sqlProblem('save the entry');
   endif;
 
   for i = 1 to count;
@@ -373,18 +414,9 @@ dcl-proc write;
     exec sql insert into keel.klline (entryid, lineno, acctno, amount)
              values (:ent.id, :i, :lin.acctno, :lin.amount);
     if sqlcode < 0;
-      failure = sqlProblem('save the lines');
-      exec sql rollback;
-      return failure;
+      return sqlProblem('save the lines');
     endif;
   endfor;
-
-  exec sql commit;
-  if sqlcode < 0;
-    failure = sqlProblem('finish the entry');
-    exec sql rollback;
-    return failure;
-  endif;
 
   entry = ent;
   return fine();
