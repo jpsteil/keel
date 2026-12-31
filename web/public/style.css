@@ -28,6 +28,7 @@ nav .brand { display: flex; align-items: center; gap: .6rem; color: #fff; font-s
 nav .brand img { width: 28px; }
 nav h2 { font-size: .75rem; font-weight: 600; margin: .9rem .5rem .2rem; opacity: .75; }
 nav a { color: inherit; padding: .32rem .6rem; border-radius: 6px; }
+nav h2 ~ a { padding-left: 1.35rem; }
 nav a:hover { background: var(--side-on); text-decoration: none; }
 nav a[aria-current] { background: var(--side-on); color: #fff; font-weight: 600; }
 nav .who { margin-top: auto; padding-top: 1rem; display: grid; gap: .1rem; }
@@ -110,6 +111,7 @@ dialog::backdrop { background: rgb(8 20 28 / .5); }
   .frame { grid-template-columns: 1fr; }
   nav { position: static; height: auto; flex-flow: row wrap; padding: .6rem; }
   nav h2 { width: 100%; margin: .4rem .5rem 0; }
+  nav h2 ~ a { padding-left: .6rem; }
   nav .who { margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
   main { padding: 1rem .9rem 3rem; }
 }

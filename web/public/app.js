@@ -768,7 +768,7 @@ pages.account = async () => {
     table(tokens, [['For', 'name', 'wide'], ['Made', 'created'], ['Works until', 'expires'], ['', (t) => h('button', {
       onclick: async () => { try { await call('DELETE', `/tokens/${t.id}`); say(`The token for ${t.name} no longer works.`); render(); } catch (error) { oops(error); } },
     }, 'Take back')]], { empty: 'You have none.' }),
-    h('p', { class: 'muted' }, 'What programs can do is described at ', h('a', { href: '/api/openapi.json' }, '/api/openapi.json'), '.'));
+    h('p', { class: 'muted' }, 'What programs can do is described at ', h('a', { href: '/api/openapi.json' }, '/api/openapi.json'), `. AI tools connect to ${location.origin}/mcp, with a token.`));
 };
 
 // ---- Signing in and out -----------------------------------------

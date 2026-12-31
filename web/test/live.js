@@ -72,6 +72,109 @@ async function main() {
   process.exit(failed ? 1 : 0);
 }
 
+// The MCP server, spoken to the way both new and older clients do
+async function mcp(admin, viewer, tokens, day, vendor, lamp) {
+  const P = 'io.modelcontextprotocol/';
+  let n = 0;
+  const raw = (token, message, headers = {}) => call({ Authorization: `Bearer ${token}` }, 'POST', '/mcp', message, headers);
+  const ask = (method, params = {}, { token = tokens.admin, version = '2026-07-28', headers = {} } = {}) => raw(token,
+    { jsonrpc: '2.0', id: (n += 1), method, params: { ...params, _meta: { [`${P}protocolVersion`]: version, [`${P}clientCapabilities`]: {} } } },
+    { 'MCP-Protocol-Version': version, 'Mcp-Method': method, ...(params.name && { 'Mcp-Name': params.name }), ...headers });
+  const use = async (name, args = {}, more) => {
+    const { body } = await ask('tools/call', { name, arguments: args }, more);
+    const text = body.result?.content[0].text;
+    return body.result?.isError ? { error: text } : text ? JSON.parse(text) : body;
+  };
+  const good = async (name, args, test, more) => {
+    const got = await use(name, args, more);
+    ok(`mcp ${name} ${JSON.stringify(args).slice(0, 60)}`, !got.error && test(got), got);
+    return got;
+  };
+  const refused = async (name, args, words, more) => {
+    const got = await use(name, args, more);
+    ok(`mcp ${name} refused: ${words}`, got.error && got.error.includes(words), got);
+  };
+
+  // Who gets in
+  ok('mcp needs a token', (await call({}, 'POST', '/mcp', {})).status === 401);
+  ok('mcp takes no cookie', (await call(admin.auth, 'POST', '/mcp', {})).status === 401);
+  ok('mcp not from web sites', (await raw(tokens.admin, {}, { Origin: 'https://evil.example' })).status === 403);
+  ok('mcp only POST', (await call({}, 'GET', '/mcp')).status === 405);
+
+  // The protocol, new and old
+  const found = (await ask('server/discover')).body.result;
+  ok('discover', found.supportedVersions[0] === '2026-07-28' && found.resultType === 'complete' && found.ttlMs > 0 && found._meta[`${P}serverInfo`].name === 'keel', found);
+  const future = await ask('tools/list', {}, { version: '2099-01-01' });
+  ok('unknown version', future.status === 400 && future.body.error.code === -32022, future);
+  const wrong = await ask('tools/list', {}, { headers: { 'Mcp-Method': 'tools/call' } });
+  ok('header differs', wrong.status === 400 && wrong.body.error.code === -32020, wrong);
+  const none = await ask('resources/list');
+  ok('unknown method', none.status === 404 && none.body.error.code === -32601, none);
+  ok('batch refused', (await raw(tokens.admin, [])).body.error.code === -32600);
+  const hello = await raw(tokens.admin, { jsonrpc: '2.0', id: 'a', method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+  ok('initialize', hello.body.id === 'a' && hello.body.result.protocolVersion === '2025-06-18', hello);
+  const told = await fetch(`${base}/mcp`, { method: 'POST', headers: { Authorization: `Bearer ${tokens.admin}`, 'Content-Type': 'application/json' }, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
+  ok('initialized', told.status === 202 && (await told.text()) === '', told.status);
+  const old = await raw(tokens.admin, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'MCP-Protocol-Version': '2025-06-18' });
+  const list = (await ask('tools/list')).body.result.tools;
+  ok('old and new list the same', JSON.stringify(old.body.result.tools) === JSON.stringify(list), old);
+  ok('tools well formed', list.length > 25 && list.every((t) => /^[a-z_]+$/.test(t.name) && t.description.length < 400 && t.inputSchema.type === 'object'
+    && (t.inputSchema.required || []).every((name) => t.inputSchema.properties[name])), list.map((t) => t.name));
+  ok('no tools for users or codes', !list.some((t) => /user|code|token|password/.test(t.name)));
+
+  // A viewer sees and does only what they may
+  const asViewer = { token: tokens.viewer };
+  const seen = (await ask('tools/list', {}, asViewer)).body.result.tools.map((t) => t.name);
+  ok('viewer\'s tools', seen.join() === 'overview,find,get', seen);
+  await good('find', { what: 'items' }, (r) => r.rows.length > 3, asViewer);
+  for (const [name, args] of [['add_customer', { name: 'No' }], ['change_customer', { id: 1, name: 'No' }], ['ship_order', { id: 1, date: day }]]) {
+    await refused(name, args, 'You may look', asViewer);
+  }
+
+  // Looking
+  await good('overview', {}, (r) => r.you.username === admin.username && r.you.today === day && r.stockvalue > 0);
+  for (const what of ['customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'receivables', 'purchase_orders', 'receipts', 'bills', 'payables', 'work_orders', 'accounts', 'journal_entries', 'trial_balance']) {
+    await good('find', { what, limit: 2 }, (r) => r.rows.length > 0 && r.rows.length <= 2 && typeof r.more === 'boolean');
+  }
+  await good('find', { what: 'items', search: 'lamp' }, (r) => r.rows.length === 1 && r.rows[0].sku === 'LAMP-DESK');
+  await refused('find', { what: 'items', status: 'O' }, 'can\'t be narrowed');
+  await refused('find', { what: 'users' }, 'what must be');
+  await refused('find', { what: '__proto__' }, 'what must be');
+  await refused('get', { what: 'order', id: 999999 }, 'There is no order');
+  await refused('get', { what: 'order', id: '1 OR 1=1' }, 'id must be');
+  await good('get', { what: 'item_parts', id: lamp.id }, (r) => Array.isArray(r.rows));
+  await good('get', { what: 'account', id: 1000 }, (r) => r.name === 'Cash');
+
+  // Changing one field keeps the others
+  const c = await good('add_customer', { name: 'MCP test', city: 'Fargo', creditlim: 500, taxrate: 5 }, (r) => r.id > 0);
+  await good('change_customer', { id: c.id, phone: '555-0100' }, (r) => r.phone === '555-0100' && r.city === 'Fargo' && r.creditlim === 500 && r.taxrate === 5);
+  await refused('change_customer', { id: c.id }, 'Say what to change');
+  await refused('change_customer', { id: c.id, nmae: 'x' }, 'no field called nmae');
+
+  // Buy and sell, by item
+  const po = await good('add_purchase_order', { vendid: vendor.id, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 3, cost: 21.5 }, { sku: 'SCREW-BOX', qty: 5, cost: 4.9 }] }, (r) => r.total === 89);
+  await refused('receive_goods', { id: po.id, date: day, lines: [{ sku: 'VARNISH', qty: 1 }] }, 'isn\'t on this order');
+  await refused('receive_goods', { id: po.id, date: day, lines: [{ sku: 'SCREW-BOX', qty: 9 }] }, 'line2');
+  await good('receive_goods', { id: po.id, date: day, ref: 'API TEST', lines: [{ sku: 'screw-box', qty: 2 }] }, (r) => r.goods === 9.8 && r.lines.length === 1);
+  const rest = await good('receive_goods', { id: po.id, date: day, ref: 'API TEST' }, (r) => r.goods === 79.2);
+  const bill = await good('enter_bill', { id: rest.id, ref: `MCP ${random().slice(0, 8)}`, date: day, goods: 79.2 }, (r) => r.total === 79.2);
+  await good('pay_bill', { id: bill.id, date: day, amount: 79.2, ref: 'API TEST' }, (r) => r.paid === 79.2);
+  const order = await good('add_order', { custid: c.id, date: day, ref: 'API TEST', lines: [{ sku: 'LAMP-DESK', qty: 2, price: 45 }, { sku: 'LAMP-DESK', qty: 1, price: 40 }] }, (r) => r.total === 130 && r.status === 'O');
+  await good('change_order', { id: order.id, ref: 'API TEST 2' }, (r) => r.ref === 'API TEST 2' && r.total === 130 && r.lines.length === 2);
+  await refused('add_order', { custid: c.id, date: day }, 'at least one line');
+  await good('ship_order', { id: order.id, date: day, lines: [{ sku: 'LAMP-DESK', qty: 2.5 }] }, (r) => r.lines.map((l) => l.qty).join() === '2,0.5');
+  const ship = await good('ship_order', { id: order.id, date: day }, (r) => r.lines.length === 1 && r.lines[0].qty === 0.5);
+  const invoice = await good('invoice_shipment', { id: ship.id, date: day }, (r) => r.total === 21);
+  await refused('take_payment', { id: invoice.id, date: day, amount: 22 }, 'amount');
+  await good('take_payment', { id: invoice.id, date: day, amount: 21, ref: 'API TEST' }, (r) => r.paid === 21);
+  await refused('set_parts', { id: lamp.id }, 'at least one line');
+  const work = await good('add_work_order', { sku: 'BENCH-OAK', qty: 1, date: day }, (r) => r.status === 'O');
+  await good('cancel_work_order', { id: work.id }, (r) => r.status === 'X');
+  const entry = await good('post_journal_entry', { date: day, descr: 'API test', lines: [{ acctno: 6300, debit: 1 }, { acctno: 1000, credit: 1 }] }, (r) => r.total === 1);
+  await good('reverse_journal_entry', { id: entry.id, date: day }, (r) => r.reverses === entry.id);
+  await good('change_customer', { id: c.id, active: 'N' }, (r) => r.active === 'N');
+}
+
 async function tests() {
   // Without signing in
   for (const where of ['/', '/app.js', '/style.css', '/keel.svg']) ok(`file ${where}`, (await fetch(base + where)).status === 200);
@@ -91,11 +194,13 @@ async function tests() {
   ok('other sites refused', (await call(A, 'POST', '/api/customers', { name: 'No' }, { 'Sec-Fetch-Site': 'cross-site' })).status === 403);
   const form = await fetch(`${base}/api/customers`, { method: 'POST', headers: { ...A, 'Content-Type': 'text/plain' }, body: '{"name":"No"}' });
   ok('only JSON taken', form.status === 415);
+  let token2;
   const token = await call(A, 'POST', '/api/tokens', { name: 'test' });
   const T = { Authorization: `Bearer ${token.body.token}` };
   ok('token works', (await call(T, 'GET', '/api/session')).body.username === admin.username, token);
+  token2 = { admin: (await call(A, 'POST', '/api/tokens', { name: 'mcp' })).body.token };
   ok('token can\'t make tokens', (await call(T, 'POST', '/api/tokens', { name: 'x' })).status === 403);
-  const [{ id: tokenId }] = (await call(A, 'GET', '/api/tokens')).body;
+  const { id: tokenId } = (await call(A, 'GET', '/api/tokens')).body.find((t) => t.name === 'test');
   await call(A, 'DELETE', `/api/tokens/${tokenId}`);
   ok('token taken back', (await call(T, 'GET', '/api/session')).status === 401);
 
@@ -219,6 +324,7 @@ async function tests() {
   const fresh = await call({}, 'POST', '/api/password', { username: viewer.username, code: code.body.code, password: random() });
   ok('RPG\'s code works here', fresh.status === 200, fresh);
   ok('new password signs out elsewhere', (await call(viewer.auth, 'GET', '/api/session')).status === 401);
+  token2.viewer = (await call({ Cookie: fresh.cookie }, 'POST', '/api/tokens', { name: 'mcp' })).body.token;
   for (let i = 0; i < 5; i += 1) await call({}, 'POST', '/api/session', { username: viewer.username, password: 'wrong' });
   const locked = await call({}, 'POST', '/api/session', { username: viewer.username, password: 'wrong' });
   ok('locked after five tries', locked.status === 429, locked);
@@ -227,6 +333,7 @@ async function tests() {
   const { id: _id, changedby: _by, ...last } = (await call(A, 'GET', `/api/customers/${cid}`)).body;
   ok('customer made inactive', (await call(A, 'PUT', `/api/customers/${cid}`, { ...last, active: 'N' })).body.active === 'N');
 
+  await mcp(admin, viewer, token2, day, vendor, lamp);
   await looks();
   const [sums] = await db.query(`SELECT (SELECT SUM(AMOUNT) FROM KEEL.KLLINE) AS ALL_LINES,
     (SELECT SUM(VALUE) FROM KEEL.KLSTOCK) - (SELECT SUM(AMOUNT) FROM KEEL.KLLINE WHERE ACCTNO = 1200) AS STOCK,

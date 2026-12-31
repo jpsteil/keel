@@ -1,12 +1,13 @@
 'use strict';
-// Keel's web page and REST API. It listens inside this system only, unless
+// Keel's web page, REST API and MCP server. It listens inside this system only, unless
 // KEEL_HOST says otherwise: reach it through an SSH tunnel. See README.
 
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const auth = require('./auth');
-const { routes, check, describe } = require('./api');
+const { routes, describe, mustBeAllowed, perform } = require('./api');
+const mcp = require('./mcp');
 const { Problem } = require('./problem');
 
 const PORT = Number(process.env.KEEL_PORT || 8410);
@@ -73,13 +74,6 @@ async function callerOf(req) {
   return user && (user.kind === 'T') === Boolean(token) ? user : null;
 }
 
-function mustBeAllowed(needs, user) {
-  if (!user) throw new Problem(401, 'Sign in first.');
-  if (needs === 'S' && user.kind !== 'S') throw new Problem(403, 'Do this on the web page, not with a token.');
-  if (needs === 'U' && user.role === 'V') throw new Problem(403, 'You may look, but not change anything.');
-  if (needs === 'A' && user.role !== 'A') throw new Problem(403, 'Only a Keel administrator may do this.');
-}
-
 async function api(req, res, url) {
   const wanted = url.pathname.slice('/api'.length);
   if (wanted === '/openapi.json' && req.method === 'GET') return send(res, 200, describe());
@@ -93,20 +87,10 @@ async function api(req, res, url) {
   const site = req.headers['sec-fetch-site'];
   if (site && site !== 'same-origin' && site !== 'none') throw new Problem(403, 'Not from another web site.');
 
-  let user = null;
-  if (route.needs) {
-    user = await callerOf(req);
-    mustBeAllowed(route.needs, user);
-  }
-  const query = Object.fromEntries(url.searchParams);
-  for (const name of Object.keys(query)) {
-    if (!Object.hasOwn(route.query, name)) throw new Problem(422, `There is no option called ${name.slice(0, 40)}.`);
-    if (query[name].length > 40) throw new Problem(422, 'Search for something shorter.', name);
-  }
+  const user = route.needs ? await callerOf(req) : null;
+  mustBeAllowed(route.needs, user);
   const sent = req.method === 'GET' ? {} : await readBody(req);
-  const out = await route.run({
-    user, query, params: route.pattern.exec(wanted).groups || {}, body: check(route.body || {}, sent),
-  });
+  const out = await perform(route, user, wanted, Object.fromEntries(url.searchParams), sent);
 
   if (route.cookie === 'start') {
     return send(res, 200, {}, {
@@ -119,11 +103,26 @@ async function api(req, res, url) {
   return send(res, route.made ? 201 : 200, out);
 }
 
+// AI tools. They send a token with every request, and never a cookie
+async function tools(req, res) {
+  if (req.headers.origin || (req.headers['sec-fetch-site'] || 'none') !== 'none') throw new Problem(403, 'Not from a web site.');
+  if (req.method !== 'POST') return send(res, 405, { message: 'Only POST works here.' }, { Allow: 'POST' });
+  const user = await callerOf(req);
+  if (!user || user.kind !== 'T') {
+    return send(res, 401, { message: 'Send a token from your account page in Keel.' }, { 'WWW-Authenticate': 'Bearer' });
+  }
+  const { status, body } = await mcp.answer(user, req.headers, await readBody(req));
+  if (body) return send(res, status, body);
+  res.writeHead(status, HEADERS);
+  return res.end();
+}
+
 async function answer(req, res) {
   const host = (req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
   if (!NAMES.has(host)) throw new Problem(421, 'Keel doesn\'t answer to that name.');
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/')) return api(req, res, url);
+  if (url.pathname === '/mcp') return tools(req, res);
 
   const file = files.get(url.pathname);
   if (!file || !['GET', 'HEAD'].includes(req.method)) throw new Problem(404, 'There is no such page.');

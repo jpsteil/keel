@@ -200,7 +200,7 @@ route('GET', '/items', 'List items, with what is in stock', {
 });
 route('GET', '/items/:id', 'One item', {}, ({ params }) => getItem(+params.id));
 savable('/items', 'an item', 'item.save', {
-  sku: text(20), name: text(40), unit: text(6, { default: 'EA' }), type: text(1, { of: ['B', 'M'], default: 'B' }),
+  sku: text(20), name: text(40), unit: text(6, { default: 'EA' }), type: text(1, { of: ['B', 'M'], default: 'B', about: 'B=bought, M=made here' }),
   price: number(9, 2), reorder: number(10, 3), active: text(1, YES_NO),
 }, getItem);
 
@@ -494,7 +494,7 @@ for (const [name, about, fields] of [
 const ACCOUNT = `SELECT ACCTNO, NAME, ACCTTYPE AS TYPE, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KEEL.KLACCT`;
 const getAccount = (id) => readOne(`${ACCOUNT} WHERE ACCTNO = ?`, [id], 'account');
 const ACCOUNT_BODY = {
-  acctno: number(4), name: text(40), type: text(1, { of: ['A', 'L', 'E', 'I', 'X'], required: true }), active: text(1, YES_NO),
+  acctno: number(4), name: text(40), type: text(1, { of: ['A', 'L', 'E', 'I', 'X'], required: true, about: 'A=asset, L=liability, E=equity, I=income, X=expense' }), active: text(1, YES_NO),
 };
 
 route('GET', '/accounts', 'List accounts', { query: { search: 'Part of the number or name', ...ACTIVE } }, ({ query }) => {
@@ -584,6 +584,18 @@ route('POST', '/users/:id/code', 'Make a one-time code for setting a web passwor
 
 // ---- What there is, as OpenAPI ----------------------------------
 
+// What the fields mean, where the name alone doesn't say
+const ABOUT = {
+  creditlim: 'Credit limit. 0 means no credit', taxrate: 'Sales tax, in percent', terms: 'Days we have to pay a bill',
+  region: 'State or region', active: 'Y or N', unit: 'Such as EA', reorder: 'Low when stock is at or under this',
+  custid: 'Customer id', vendid: 'Vendor id', sku: 'Item code, such as LAMP-DESK', ref: 'Their number, or another reference',
+  changed: 'As it was read', acctno: 'Account number, 1000 to 9999', descr: 'What it is for',
+  goods: 'What the bill charges for goods, without freight', price: 'Price of each', cost: 'Cost of each',
+  unitcost: 'Cost of each, when adding. The average if left out', role: 'A=administrator, U=user, V=view only',
+  kind: 'R=received without an order, A=adjusted. A quantity below 0 takes away',
+};
+const describeField = (name, f) => f.about || ABOUT[name];
+
 const TYPES = {
   text: (f) => ({ type: 'string', maxLength: f.max, ...(f.of && { enum: f.of }) }),
   number: () => ({ type: 'number' }),
@@ -594,7 +606,9 @@ function schema(fields) {
   const required = Object.keys(fields).filter((name) => fields[name].required);
   return {
     type: 'object', additionalProperties: false,
-    properties: Object.fromEntries(Object.entries(fields).map(([name, f]) => [name, TYPES[f.kind](f)])),
+    properties: Object.fromEntries(Object.entries(fields).map(([name, f]) => [name, {
+      ...TYPES[f.kind](f), ...(describeField(name, f) && { description: describeField(name, f) }),
+    }])),
     ...(required.length && { required }),
   };
 }
@@ -628,4 +642,24 @@ function describe() {
   };
 }
 
-module.exports = { routes, check, describe };
+// ---- Running a route --------------------------------------------
+
+function mustBeAllowed(needs, user) {
+  if (!needs) return;
+  if (!user) throw new Problem(401, 'Sign in first.');
+  if (needs === 'S' && user.kind !== 'S') throw new Problem(403, 'Do this on the web page, not with a token.');
+  if (needs === 'U' && user.role === 'V') throw new Problem(403, 'You may look, but not change anything.');
+  if (needs === 'A' && user.role !== 'A') throw new Problem(403, 'Only a Keel administrator may do this.');
+}
+
+// Every call comes through here, from the REST API and from MCP
+function perform(route, user, path, query, body) {
+  mustBeAllowed(route.needs, user);
+  for (const name of Object.keys(query)) {
+    if (!Object.hasOwn(route.query, name)) throw new Problem(422, `There is no option called ${name.slice(0, 40)}.`);
+    if (query[name].length > 40) throw new Problem(422, 'Search for something shorter.', name);
+  }
+  return route.run({ user, query, params: route.pattern.exec(path).groups || {}, body: check(route.body || {}, body) });
+}
+
+module.exports = { routes, describe, schema, mustBeAllowed, perform };

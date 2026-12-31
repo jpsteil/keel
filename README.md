@@ -4,10 +4,10 @@ A small ERP on IBM i: customers, accounting, inventory, sales, distribution, inv
 
 The rules for each part are in an RPG service program on IBM i, with no screens in it. Everything else calls it:
 
-    5250 screens (KLCUSTR) -------------------------------> KLCUSTS --> table KLCUST
-    web page --> REST API (Node.js) --> procedure KLAPI --^
+    5250 screens (KLCUSTR) -------------------------------------------> KLCUSTS --> table KLCUST
+    web page --> REST API, MCP server (Node.js) --> procedure KLAPI --^
 
-It all runs on IBM i, the web server too. The web page does everything through the REST API. The API reads tables directly, but every change goes through the service programs, as the Keel user who asked for it. An MCP server on the same API comes next.
+It all runs on IBM i, the web server too. The web page does everything through the REST API. The API reads tables directly, but every change goes through the service programs, as the Keel user who asked for it. The MCP server runs the API's own routes, so the same rules apply there.
 
 ## Users
 
@@ -50,6 +50,14 @@ The API is described at http://127.0.0.1:8410/api/openapi.json. A program signs 
 
     curl -H "Authorization: Bearer $KEEL_TOKEN" http://127.0.0.1:8410/api/customers
 
+## MCP, for AI tools
+
+The same server answers at http://127.0.0.1:8410/mcp, through the same tunnel. Make a token on the web page (click your name), then for Claude Code:
+
+    claude mcp add --transport http --scope user keel http://127.0.0.1:8410/mcp --header "Authorization: Bearer YOUR_TOKEN"
+
+The tool works as you, with your role: a view-only user's token can only look. `overview`, `find` and `get` look things up, and each change has a tool of its own. Users, web password codes and tokens can't be reached this way. It speaks protocol 2026-07-28 and the ones back to 2025-03-26, and is in `web/mcp.js`.
+
 ## 5250
 
 On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
@@ -58,7 +66,7 @@ On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
 
 - `ibmi/`: the RPG, screen and binder source.
 - `sql/`: the tables and procedures.
-- `web/`: the web server and REST API, with the page itself in `web/public/`.
+- `web/`: the web server, REST API and MCP server, with the page itself in `web/public/`.
 - `load.sh` and `build.sh`: put the source into members and build it on IBM i.
 
 ## Build on IBM i
@@ -71,4 +79,4 @@ On IBM i, in the web folder:
 
     node test/live.js
 
-This tries the whole API against the real tables and programs, on port 8411. It removes the users it makes, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.
+This tries the whole API and MCP server against the real tables and programs, on port 8411. It removes the users it makes, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.
