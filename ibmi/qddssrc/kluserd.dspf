@@ -31,7 +31,8 @@
      A                                      COLOR(WHT)
      A                                  3  3'Type options, press Enter.'
      A                                      COLOR(BLU)
-     A                                  4  5'2=Change   5=Display'
+     A                                  4  5'2=Change   5=Display   7=Code for -
+     A                                      setting a web password'
      A                                      COLOR(BLU)
      A                                  6  2'Opt'
      A                                      COLOR(WHT)

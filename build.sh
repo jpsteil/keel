@@ -37,16 +37,22 @@ tables() {
   fi
 }
 
-# service NAME COMMIT TEXT [SERVICE PROGRAMS IT CALLS]
+# service NAME COMMIT TEXT [SERVICE PROGRAMS IT CALLS] [ACTIVATION GROUP]
 service() {
   wanted "$1" || return 0
   bound=
   for s in $4; do bound="$bound ($lib/$s)"; done
   [ -n "$bound" ] && bound="BNDSRVPGM($bound)"
   run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) COMMIT($2) DBGVIEW(*SOURCE) REPLACE(*YES)"
-  run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($lib/QCLSRC) SRCMBR($1) $bound ACTGRP(*CALLER) TEXT('$3')"
+  run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($lib/QCLSRC) SRCMBR($1) $bound ACTGRP(${5:-*CALLER}) TEXT('$3')"
   # Fails when it's listed already, which is fine
   system "ADDBNDDIRE BNDDIR($lib/KEEL) OBJ(($lib/$1 *SRVPGM))" > /dev/null 2>&1
+}
+
+# procedures FILE: run sql/FILE.sql each time, as it only replaces procedures
+procedures() {
+  wanted "$1" || return 0
+  run "procedures of $1" "RUNSQLSTM SRCSTMF('$here/sql/$1.sql') COMMIT(*NONE) NAMING(*SQL)"
 }
 
 screen() {
@@ -62,6 +68,7 @@ program() {
 tables klcust   KLCUST
 tables kluser   KLUSER
 tables klacct   KLLINE
+tables klweb    KLSESS
 tables klitem   KLMOVE
 tables klorder  KLSHIPLN
 tables klinv    KLPAY
@@ -78,6 +85,8 @@ service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITE
 service KLVENDS *NONE 'Keel: vendors' "KLUSERS"
 service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS"
 service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS"
+service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS" KEELAPI
+procedures klapi
 
 screen KLUSERD  'Keel: user screens'
 screen KLCUSTD  'Keel: customer screens'

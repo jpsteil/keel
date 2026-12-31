@@ -1,0 +1,4 @@
+/* Keel: what KLAPI offers.  Add new exports at the end */
+STRPGMEXP  PGMLVL(*CURRENT) SIGNATURE('KLAPI')
+  EXPORT SYMBOL(API_DO)
+ENDPGMEXP

@@ -53,7 +53,7 @@ dcl-pr bill_listClose end-pr;
 
 // What we still owe each vendor today, by how late it is.  Those we owe
 // nothing are left out
-dcl-ds aged_t qualified template;
+dcl-ds due_t qualified template;
   vendid   int(10);
   vendname varchar(40);
   notdue   packed(15: 2);
@@ -66,7 +66,7 @@ end-ds;
 dcl-pr bill_agedOpen likeds(result_t) end-pr;
 
 dcl-pr bill_agedNext ind;
-  aged likeds(aged_t);
+  aged likeds(due_t);
 end-pr;
 
 dcl-pr bill_agedClose end-pr;

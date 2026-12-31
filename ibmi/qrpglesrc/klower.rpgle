@@ -37,7 +37,7 @@ return;
 
 // ---------------------------------------------------------------
 dcl-proc loadList;
-  dcl-ds one likeds(aged_t);
+  dcl-ds one likeds(due_t);
   dcl-s total packed(15: 2) inz(0);
 
   ind.sflDsp = *off;

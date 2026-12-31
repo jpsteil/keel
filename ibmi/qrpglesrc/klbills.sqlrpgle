@@ -8,7 +8,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy KEEL/QRPGLESRC,KLBILL_H
 
 dcl-ds rec likeds(bill_t);
-dcl-ds old likeds(aged_t);
+dcl-ds old likeds(due_t);
 dcl-s wanted  varchar(40);
 dcl-s wantAll char(1);
 
@@ -379,7 +379,7 @@ end-proc;
 
 dcl-proc bill_agedNext export;
   dcl-pi *n ind;
-    aged likeds(aged_t);
+    aged likeds(due_t);
   end-pi;
 
   exec sql fetch oldbills into :old;

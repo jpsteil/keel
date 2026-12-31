@@ -47,3 +47,10 @@ dcl-pr user_listNext ind;
 end-pr;
 
 dcl-pr user_listClose end-pr;
+
+// A new one-time code for setting a user's web password.  It works for a
+// day, and any earlier code stops working.  Only administrators may
+dcl-pr user_webCode likeds(result_t);
+  id   int(10) value;
+  code varchar(14);
+end-pr;

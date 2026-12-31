@@ -1,0 +1,119 @@
+'use strict';
+// Who is using the web page or API. Browsers have a cookie, programs a
+// token. Only hashes of these, and of passwords, are kept.
+
+const crypto = require('node:crypto');
+const { promisify } = require('node:util');
+const db = require('./db');
+const { Problem } = require('./problem');
+
+const scrypt = promisify(crypto.scrypt);
+const COST = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const SESSION_HOURS = 12;
+const MAX_FAILS = 5;
+const LOCK_MINUTES = 15;
+const MIN_PASSWORD = 10;
+
+const LOCKED = `Too many tries. Wait ${LOCK_MINUTES} minutes, or ask an administrator for a code.`;
+
+const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const key = await scrypt(password.normalize('NFKC'), salt, 32, COST);
+  return ['scrypt', COST.N, COST.r, COST.p, salt.toString('hex'), key.toString('hex')].join(':');
+}
+
+async function passwordMatches(password, stored) {
+  const [kind, N, r, p, salt, key] = stored.split(':');
+  if (kind !== 'scrypt') return false;
+  const made = await scrypt(password.normalize('NFKC'), Buffer.from(salt, 'hex'), 32,
+    { N: +N, r: +r, p: +p, maxmem: COST.maxmem });
+  return crypto.timingSafeEqual(made, Buffer.from(key, 'hex'));
+}
+
+// So that an unknown user takes as long as a wrong password
+const decoy = hashPassword(crypto.randomBytes(16).toString('hex'));
+
+function sameText(a, b) {
+  return crypto.timingSafeEqual(Buffer.from(sha256(a)), Buffer.from(sha256(b)));
+}
+
+async function findUser(username) {
+  const [row] = await db.query(
+    `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, P.PWHASH, P.CODEHASH,
+            CASE WHEN P.CODEUNTIL > CURRENT TIMESTAMP THEN 'Y' ELSE 'N' END AS CODEOK,
+            CASE WHEN P.LOCKUNTIL > CURRENT TIMESTAMP THEN 'Y' ELSE 'N' END AS LOCKED
+       FROM KEEL.KLUSER U JOIN KEEL.KLWEBPW P ON P.USERID = U.ID
+      WHERE U.USERNAME = ? AND U.ACTIVE = 'Y'`, [username.trim().toLowerCase()]);
+  return row && { ...row, id: Number(row.id) };
+}
+
+// Counted before the check, so that trying many at once doesn't help
+async function countTry(userId) {
+  const counted = await db.change(
+    `UPDATE KEEL.KLWEBPW
+        SET FAILS = CASE WHEN LOCKUNTIL IS NOT NULL THEN 1 ELSE FAILS + 1 END,
+            LOCKUNTIL = CASE WHEN LOCKUNTIL IS NULL AND FAILS + 1 >= ${MAX_FAILS}
+                             THEN CURRENT TIMESTAMP + ${LOCK_MINUTES} MINUTES END
+      WHERE USERID = ? AND (LOCKUNTIL IS NULL OR LOCKUNTIL <= CURRENT TIMESTAMP)`, [userId]);
+  if (counted !== 1) throw new Problem(429, LOCKED);
+}
+
+async function startSession(userId, kind, name, expires) {
+  const secret = (kind === 'T' ? 'keel_' : '') + crypto.randomBytes(32).toString('hex');
+  await db.change(
+    `INSERT INTO KEEL.KLSESS (HASH, USERID, KIND, NAME, EXPIRES)
+     VALUES (?, ?, ?, ?, CURRENT TIMESTAMP + ${expires})`, [sha256(secret), userId, kind, name]);
+  return secret;
+}
+
+async function signIn(username, password) {
+  await db.change('DELETE FROM KEEL.KLSESS WHERE EXPIRES < CURRENT TIMESTAMP');
+  const user = await findUser(username);
+  if (user && user.locked === 'Y') throw new Problem(429, LOCKED);
+  if (user) await countTry(user.id);
+  const good = await passwordMatches(password, (user && user.pwhash) || await decoy);
+  if (!user || !user.pwhash || !good) {
+    throw new Problem(401, 'That user name and password don\'t go together.', 'password');
+  }
+  await db.change('UPDATE KEEL.KLWEBPW SET FAILS = 0, LOCKUNTIL = NULL WHERE USERID = ?', [user.id]);
+  return startSession(user.id, 'S', '', `${SESSION_HOURS} HOURS`);
+}
+
+// Set a password with the one-time code an administrator gave out. It
+// also signs the user out everywhere else
+async function setPassword(username, code, password) {
+  if ([...password].length < MIN_PASSWORD) {
+    throw new Problem(422, `Use at least ${MIN_PASSWORD} characters.`, 'password');
+  }
+  const user = await findUser(username);
+  if (user && user.locked === 'Y') throw new Problem(429, LOCKED);
+  if (user) await countTry(user.id);
+  const typed = code.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const right = user && user.codeok === 'Y' && user.codehash.trim() !== ''
+    && sameText(sha256(typed), user.codehash.trim().toLowerCase());
+  if (!right) {
+    throw new Problem(401, 'That code doesn\'t work for this user. Codes last a day and work once.', 'code');
+  }
+  const used = await db.change(
+    `UPDATE KEEL.KLWEBPW
+        SET PWHASH = ?, CODEHASH = '', CODEUNTIL = NULL, FAILS = 0, LOCKUNTIL = NULL
+      WHERE USERID = ? AND CODEHASH = ?`, [await hashPassword(password), user.id, user.codehash]);
+  if (used !== 1) throw new Problem(401, 'That code was just used.', 'code');
+  await db.change('DELETE FROM KEEL.KLSESS WHERE USERID = ?', [user.id]);
+  return startSession(user.id, 'S', '', `${SESSION_HOURS} HOURS`);
+}
+
+async function whoIs(secret) {
+  if (!secret || secret.length > 100) return null;
+  const [row] = await db.query(
+    `SELECT U.ID, U.USERNAME, U.NAME, U.ROLE, S.KIND, S.ID AS SESSION
+       FROM KEEL.KLSESS S JOIN KEEL.KLUSER U ON U.ID = S.USERID
+      WHERE S.HASH = ? AND S.EXPIRES > CURRENT TIMESTAMP AND U.ACTIVE = 'Y'`, [sha256(secret)]);
+  return row ? { ...row, id: +row.id, session: +row.session } : null;
+}
+
+const signOut = (user) => db.change('DELETE FROM KEEL.KLSESS WHERE ID = ?', [user.session]);
+
+module.exports = { SESSION_HOURS, signIn, setPassword, whoIs, signOut, startSession };

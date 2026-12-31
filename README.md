@@ -4,14 +4,16 @@ A small ERP on IBM i: customers, accounting, inventory, sales, distribution, inv
 
 The rules for each part are in an RPG service program on IBM i, with no screens in it. Everything else calls it:
 
-    5250 screens (KLCUSTR) ----------------------------> KLCUSTS --> table KLCUST
-    web page, REST API, MCP --> SQL procedure KLCUST_SAVE --^
+    5250 screens (KLCUSTR) -------------------------------> KLCUSTS --> table KLCUST
+    web page --> REST API (Node.js) --> procedure KLAPI --^
 
-The web page, REST API and MCP server are one Python program that runs on your own computer and reaches IBM i through Mapepire. They read tables directly, but every change goes through the service program.
+It all runs on IBM i, the web server too. The web page does everything through the REST API. The API reads tables directly, but every change goes through the service programs, as the Keel user who asked for it. An MCP server on the same API comes next.
 
 ## Users
 
 Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. Service program KLUSERS decides what each role may do, and the other service programs ask it before they read or change anything.
+
+On the web, people sign in with their Keel user name and a web password of their own. An administrator makes a code for them (option 7 on the users screen, or a button on the web), and with it they set the password themselves. The code works once, within a day. Only scrambled forms (scrypt for passwords, SHA-256 for codes, sessions and tokens) are kept, in KLWEBPW and KLSESS. Five wrong tries lock the user for 15 minutes.
 
 ## Accounting
 
@@ -29,47 +31,44 @@ Service program KLACCTS holds the rules for accounts, journal entries and balanc
 
 KLPICKR is the F4 window for customers and items that these screens share.
 
-## The web part is being replaced
+## Web page and REST API
 
-The Python program described below was written to run on your own computer, before Keel had users. It can no longer save customers, because KLCUST_SAVE now needs a Keel user. It will be rewritten in Node.js to run on IBM i, with a sign-in page.
+On IBM i, in the folder that `web/` was copied to:
 
-## Set up
+    npm install          # the first time: idb-connector, to reach Db2
+    sh keel.sh start     # or stop, or status
 
-    python3 -m venv .venv
-    .venv/bin/pip install -r requirements.txt
-    cp .env.example .env
+It listens on 127.0.0.1 port 8410 inside IBM i only, because it has no encryption of its own. Reach it from your computer through an SSH tunnel, which stays open while you work:
 
-Then fill in your user and password in `.env`. Git ignores that file.
+    ssh -N -L 8410:127.0.0.1:8410 -p 2222 YOUR_USER@pub400.com
 
-## Run
+Then open http://127.0.0.1:8410. It doesn't start by itself after IBM i restarts.
 
-    .venv/bin/python -m keel
+Settings are environment variables: KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
 
-- Web page: http://127.0.0.1:8410
-- REST API, with a page to try it: http://127.0.0.1:8410/docs
-- MCP: http://127.0.0.1:8410/mcp
+The API is described at http://127.0.0.1:8410/api/openapi.json. A program signs in with a token, made on the web page under your name, and can do what you can:
 
-It answers on this computer only and has no sign-on of its own: whoever uses this computer works as the user in `.env`. Add a sign-on before letting other computers reach it.
+    curl -H "Authorization: Bearer $KEEL_TOKEN" http://127.0.0.1:8410/api/customers
 
-To use it from Claude Code, while Keel is running:
-
-    claude mcp add --transport http --scope user keel http://127.0.0.1:8410/mcp
+## 5250
 
 On a 5250 screen: `KEEL`, or `KEEL/KEEL` if KEEL isn't in your library list.
 
 ## Source
 
-- `ibmi/`: copies of the RPG, screen and binder source. The members on IBM i are the originals. `.venv/bin/python -m tools.pull` copies them here.
+- `ibmi/`: the RPG, screen and binder source.
 - `sql/`: the tables and procedures.
-- `keel/`: the web page, REST API and MCP server.
-
-- `build.sh`: builds it all on IBM i.
+- `web/`: the web server and REST API, with the page itself in `web/public/`.
+- `load.sh` and `build.sh`: put the source into members and build it on IBM i.
 
 ## Build on IBM i
 
-Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`), and procedure KLCUST_SAVE is made with `sql/klcust_save.sql`.
+Copy `build.sh`, `load.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. The first administrator is added by hand (see `sql/kluser.sql`).
 
 ## Test
 
-    .venv/bin/python -m pytest             # no IBM i needed
-    .venv/bin/python -m tools.check_live   # adds and removes one customer on IBM i
+On IBM i, in the web folder:
+
+    node test/live.js
+
+This tries the whole API against the real tables and programs, on port 8411. It removes the users it makes, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.

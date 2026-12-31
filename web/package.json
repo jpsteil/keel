@@ -1,0 +1,13 @@
+{
+  "name": "keel-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Keel's web page and REST API. Runs on IBM i.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "idb-connector": "1.3.1"
+  }
+}

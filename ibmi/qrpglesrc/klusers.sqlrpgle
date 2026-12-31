@@ -277,6 +277,74 @@ dcl-proc user_listClose export;
 end-proc;
 
 // ---------------------------------------------------------------
+dcl-proc user_webCode export;
+  dcl-pi *n likeds(result_t);
+    id   int(10) value;
+    code varchar(14);
+  end-pi;
+  dcl-pr randomBytes extproc('Qc3GenPRNs');
+    data   char(12);
+    length int(10) const;
+    type   char(1) const;     // 0=real random numbers
+    parity char(1) const;     // 0=leave the parity bits alone
+    error  char(8);
+  end-pr;
+  // No I, L, O, U, 0 or 1, which are easily mistaken
+  dcl-c LETTERS '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+  dcl-ds result likeds(result_t);
+  dcl-ds random;
+    bytes char(12);
+    byte  uns(3) dim(12) overlay(bytes);
+  end-ds;
+  dcl-ds failed;
+    provided  int(10) inz(8);
+    available int(10) inz(0);
+  end-ds;
+  dcl-s plain varchar(12);
+  dcl-s i     int(10);
+
+  code = '';
+  result = user_get(id: rec);
+  if not result.ok;
+    return result;
+  elseif rec.active <> 'Y';
+    return problem('': 'That user is not active.');
+  endif;
+
+  dow %len(plain) < 12;
+    randomBytes(bytes: %size(bytes): '0': '0': failed);
+    if available > 0;
+      return problem('': 'Could not make a code.');
+    endif;
+    for i = 1 to 12;
+      // Leave out the last few values, so every letter is as likely
+      if byte(i) < 240 and %len(plain) < 12;
+        plain += %subst(LETTERS: %rem(byte(i): %len(LETTERS)) + 1: 1);
+      endif;
+    endfor;
+  enddo;
+
+  exec sql merge into keel.klwebpw p
+           using (values :rec.id) as u (id) on p.userid = u.id
+            when matched then update
+                 set codehash = hex(hash_sha256(
+                       cast(:plain as varchar(12) ccsid 1208))),
+                     codeuntil = current timestamp + 1 day,
+                     fails = 0, lockuntil = null
+            when not matched then insert (userid, codehash, codeuntil)
+                 values (u.id, hex(hash_sha256(
+                       cast(:plain as varchar(12) ccsid 1208))),
+                     current timestamp + 1 day);
+  if sqlcode < 0;
+    return sqlProblem('save the code');
+  endif;
+
+  code = %subst(plain: 1: 4) + '-' + %subst(plain: 5: 4) + '-'
+       + %subst(plain: 9: 4);
+  return fine();
+end-proc;
+
+// ---------------------------------------------------------------
 dcl-proc fine;
   dcl-pi *n likeds(result_t) end-pi;
   dcl-ds result likeds(result_t);

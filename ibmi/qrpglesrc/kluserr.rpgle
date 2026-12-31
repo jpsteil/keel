@@ -127,7 +127,7 @@ dcl-proc loadList;
 end-proc;
 
 // ---------------------------------------------------------------
-// Mark options that are not 2 or 5.  Nothing runs if any is wrong
+// Mark options that are not 2, 5 or 7.  Nothing runs if any is wrong
 // ---------------------------------------------------------------
 dcl-proc optionsAreValid;
   dcl-pi *n ind end-pi;
@@ -135,7 +135,8 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn USSFL;
-    ind.badOption = not (SOPT = '' or SOPT = '2' or SOPT = '5');
+    ind.badOption = not (SOPT = '' or SOPT = '2' or SOPT = '5'
+                         or SOPT = '7');
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -152,7 +153,7 @@ dcl-proc optionsAreValid;
 
   if firstBad > 0;
     TOPREC = firstBad;
-    message = 'Use option 2 or 5.';
+    message = 'Use option 2, 5 or 7.';
     failed = *on;
   endif;
   return (firstBad = 0);
@@ -173,6 +174,9 @@ dcl-proc processOptions;
     TOPREC = rrn;
     if SOPT = '2';
       showUser('C': SID);
+    elseif SOPT = '7';
+      webCode(SID: %trim(SUSER));
+      leave;
     else;
       showUser('V': SID);
     endif;
@@ -186,6 +190,26 @@ dcl-proc processOptions;
 
   if didOne;
     loadList();
+  endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// Show a one-time code, once: only its hash is kept
+// ---------------------------------------------------------------
+dcl-proc webCode;
+  dcl-pi *n;
+    id       int(10) const;
+    username varchar(30) const;
+  end-pi;
+  dcl-s code varchar(14);
+
+  result = user_webCode(id: code);
+  if result.ok;
+    message = 'Code for ' + username + ': ' + code
+            + '. It works once, within a day.';
+  else;
+    message = result.message;
+    failed = *on;
   endif;
 end-proc;
 
