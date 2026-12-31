@@ -1,5 +1,5 @@
 -- Keel: view KLENTER, who may go into which company: those with an active
--- role there.  It reads the roles in every company's library, so it is made
+-- role there, and the main company's administrators.  It reads the roles in every company's library, so it is made
 -- again when a company is added.  It also copies each company's name.
 BEGIN
   DECLARE V_SQL VARCHAR(20000) DEFAULT '';
@@ -10,6 +10,8 @@ BEGIN
       CONCAT 'SELECT X.USERID, ' CONCAT VARCHAR(V_ID) CONCAT ' FROM ' CONCAT V_LIB
       CONCAT '.KLUSERRL X JOIN ' CONCAT V_LIB CONCAT '.KLROLE R ON R.ID = X.ROLEID AND R.ACTIVE = ''Y''';
   END FOR;
-  EXECUTE IMMEDIATE 'CREATE OR REPLACE VIEW &MAIN.KLENTER (USERID, COMPID) AS ' CONCAT V_SQL;
+  EXECUTE IMMEDIATE 'CREATE OR REPLACE VIEW &MAIN.KLENTER (USERID, COMPID) AS ' CONCAT V_SQL CONCAT
+    ' UNION SELECT X.USERID, C.ID FROM &MAIN.KLUSERRL X JOIN &MAIN.KLROLE R ON R.ID = X.ROLEID AND R.ACTIVE = ''Y'' AND R.ISADMIN = ''Y'''
+    CONCAT ' JOIN &MAIN.KLCOMP C ON C.ACTIVE = ''Y''';
   EXECUTE IMMEDIATE 'UPDATE &MAIN.KLCOMP SET NAME = COALESCE((SELECT NAME FROM &LIB.KLSET), '''') WHERE LIBRARY = ''&LIB''';
 END;

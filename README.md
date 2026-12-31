@@ -25,13 +25,13 @@ On the web, people sign in with their Keel user name and a web password of their
 
 Keel can keep several companies apart. Each has a library of its own, with its own tables, programs and journal, so its customers, stock and books never mix with another's. The first library is the main company's. It also holds what they share: the users, their web passwords, who is signed in, and the list of companies (table KLCOMP). Roles, and who has which, are each company's own.
 
-Someone may go into the companies where they have a role. With more than one, `KEEL` on a 5250 screen asks which, and the web page has a list at the top of the menu. A token is for the company it was made in. Users are added and changed, and web password codes made, only in the main company. An administrator of another company can only give out roles there.
+The main company's administrators may go into every company and do everything there. Others may go into the companies where they have a role. With more than one, `KEEL` on a 5250 screen asks which, and F9 on the menu changes it. The web page has a list at the top of the menu. A token is for the company it was made in. Users are added and changed, and web password codes made, only in the main company. An administrator of another company can only give out roles there.
 
 To add one, make an empty library, then in the build folder on IBM i:
 
     sh company.sh OTHERLIB "Company name"
 
-The main company's administrators become administrators in it. It takes about 70 MB. After each new version of Keel, build the main company first, then run `sh company.sh OTHERLIB` for each of the others. Nothing in their tables is replaced. The company isn't opened if any of its programs are bound to another library's.
+It takes about 70 MB. After each new version of Keel, build the main company first, then run `sh company.sh OTHERLIB` for each of the others. Nothing in their tables is replaced. The company isn't opened if any of its programs are bound to another library's.
 
 ## Archiving
 

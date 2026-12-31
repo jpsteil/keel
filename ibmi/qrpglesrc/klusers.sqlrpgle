@@ -177,7 +177,10 @@ dcl-proc user_companies export;
     return result;
   endif;
   exec sql declare mycomps cursor for
-    select c.id, c.library, coalesce(nullif(c.name, ''), c.library)
+    select c.id, c.library,
+           coalesce(nullif(c.name, ''),
+                    case c.ismain when 'Y' then 'Main company'
+                                  else c.library end)
       from klcomp c
      where c.active = 'Y' and exists (
            select 1 from klenter e

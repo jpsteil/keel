@@ -62,7 +62,7 @@ async function countTry(userId) {
 
 // The companies someone may go into, the main one first
 const companiesOf = async (userId) => (await db.query(
-  `SELECT C.ID, COALESCE(NULLIF(C.NAME, ''), C.LIBRARY) AS NAME FROM KLCOMP C
+  `SELECT C.ID, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS NAME FROM KLCOMP C
     WHERE C.ACTIVE = 'Y' AND C.ID IN (SELECT E.COMPID FROM KLENTER E WHERE E.USERID = ?)
     ORDER BY C.ISMAIN DESC, UPPER(C.NAME), C.ID`, [userId])).map((c) => ({ id: +c.id, name: c.name.trim() }));
 
@@ -133,10 +133,13 @@ async function withRights(user) {
     `SELECT G.CODE, G.NAME, CASE WHEN M.CODE IS NULL THEN 'N' ELSE 'Y' END AS MAY
        FROM KLRIGHT G LEFT JOIN KLMAY M ON M.CODE = G.CODE AND M.USERID = ? ORDER BY G.SEQ`, [user.id]);
   const roles = await db.query(
-    `SELECT R.NAME FROM KLUSERRL X JOIN KLROLE R ON R.ID = X.ROLEID
+    `SELECT R.NAME, R.ISADMIN FROM KLUSERRL X JOIN KLROLE R ON R.ID = X.ROLEID
       WHERE X.USERID = ? AND R.ACTIVE = 'Y' ORDER BY R.NAME`, [user.id]);
+  const names = roles.map((r) => r.name);
+  // Has every right here for being one there
+  if (!user.company.main && all.some((g) => g.code === 'admin' && g.may === 'Y') && !roles.some((r) => r.isadmin === 'Y')) names.push('Administrator of the main company');
   return {
-    ...user, roles: roles.map((r) => r.name),
+    ...user, roles: names,
     rights: new Set(all.filter((g) => g.may === 'Y').map((g) => g.code)), names: new Map(all.map((g) => [g.code, g.name])),
   };
 }

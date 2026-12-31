@@ -11,15 +11,29 @@ dcl-f KLMENUD workstn extdesc('KLMENUD') extfile(*extdesc)
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLSET_H
 
+dcl-pr qcmdexc extpgm('QSYS/QCMDEXC');
+  command char(100) const;
+  length  packed(15: 5) const;
+end-pr;
+
+dcl-ds pgm psds qualified;
+  library char(10) pos(81);
+end-ds;
+
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
+  change    ind pos(9);
   cancel    ind pos(12);
   badChoice ind pos(40);
   may       ind pos(51) dim(18);      // choices 1 to 15, then 20 to 22
+  others    ind pos(69);              // there are other companies to go to
 end-ds;
 
 dcl-ds result  likeds(result_t);
 dcl-ds company likeds(settings_t);
+dcl-ds companies likeds(company_t) dim(50);
+dcl-s count  int(10);
+dcl-s i      int(10);
 dcl-s number int(10);
 dcl-s place  int(10);
 
@@ -80,12 +94,23 @@ dow *on;
       MCOMP = company.name;
     endif;
   endif;
+  // With others to go to, always say which this is
+  user_companies(companies: count);
+  ind.others = (count > 1);
+  for i = 1 to count;
+    if ind.others and companies(i).library = %trimr(pgm.library);
+      MCOMP = companies(i).name;
+    endif;
+  endfor;
   if user_can('') and MMSG = '' and %lookup(*on: ind.may) = 0;
     MMSG = 'You have no roles yet. Ask a Keel administrator.';
     ind.badChoice = *on;
   endif;
   exfmt MENU;
-  if ind.exit or ind.cancel;
+  if ind.exit;
+    leave;
+  elseif ind.cancel or ind.change;
+    tell('COMPANY');
     leave;
   endif;
 
@@ -159,3 +184,16 @@ enddo;
 
 *inlr = *on;
 return;
+
+// ---------------------------------------------------------------
+// Tell KLCOMPR, which opened this, to ask for the company again
+// ---------------------------------------------------------------
+dcl-proc tell;
+  dcl-pi *n;
+    what varchar(10) const;
+  end-pi;
+  dcl-s command varchar(100);
+
+  command = 'ADDENVVAR ENVVAR(KEEL_NEXT) VALUE(' + what + ') REPLACE(*YES)';
+  qcmdexc(command: %len(command));
+end-proc;

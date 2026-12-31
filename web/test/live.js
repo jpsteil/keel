@@ -352,13 +352,22 @@ async function companies(admin, day) {
     WHERE B.BOUND_SERVICE_PROGRAM LIKE 'KL%' AND B.BOUND_SERVICE_PROGRAM_LIBRARY <> C.LIBRARY`);
   ok('programs use only their own company', strays.length === 0, strays.slice(0, 3));
 
-  // An administrator here is nobody there
+  // Other roles here count for nothing there
+  const outsider = await newUser('User');
   const here = (await session(admin)).company.id;
-  ok('main company first', (await session(admin)).company.main === true && (await session(admin)).companies.length === 1);
-  ok('no role there, no way in', (await enter(admin, there)).status === 403);
-  ok('no such company', (await enter(admin, 999999)).status === 403);
-  const [direct] = await inThere(() => db.query('CALL KLAPI(?, ?, ?)', [admin.id, 'order.cancel', '{"id":1}']));
+  ok('main company first', (await session(outsider)).company.main === true && (await session(outsider)).companies.length === 1);
+  ok('no role there, no way in', (await enter(outsider, there)).status === 403);
+  ok('no such company', (await enter(outsider, 999999)).status === 403);
+  const [direct] = await inThere(() => db.query('CALL KLAPI(?, ?, ?)', [outsider.id, 'order.cancel', '{"id":1}']));
   ok('nor through its RPG', direct.ok === 'N' && /roles don't let you/.test(direct.message), direct);
+
+  // The main company's administrators run every company
+  ok('administrator sees them all', (await session(admin)).companies.length === (await db.query("SELECT ID FROM KLCOMP WHERE ACTIVE = 'Y'")).length);
+  ok('administrator goes there', (await enter(admin, there)).status === 200);
+  const boss = await session(admin);
+  ok('with every right', boss.company.id === there && boss.rights.includes('admin') && boss.rights.includes('money.books') && boss.roles.join() === 'Administrator of the main company', boss.roles);
+  ok('and works there', (await call(admin.auth, 'GET', '/api/settings')).body.library === lib && (await call(admin.auth, 'POST', '/api/orders/999999/cancel')).status === 422);
+  ok('and comes back', (await enter(admin, here)).status === 200);
 
   // Looks here, runs the place there
   const both = await newUser('View only');

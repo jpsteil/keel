@@ -18,7 +18,7 @@ dcl-c MAX_COMPANIES 50;
 dcl-ds company_t qualified template;
   id      int(10);
   library varchar(10);
-  name    varchar(40);        // its library, if it has no name yet
+  name    varchar(40);        // 'Main company' or its library, if none
 end-ds;
 
 dcl-c MAX_ROLES  50;

@@ -15,6 +15,10 @@ dcl-pr qcmdexc extpgm('QSYS/QCMDEXC');
   length  packed(15: 5) const;
 end-pr;
 
+dcl-pr getenv pointer extproc('getenv');
+  name pointer value options(*string);
+end-pr;
+
 dcl-ds pgm psds qualified;
   library char(10) pos(81);
 end-ds;
@@ -80,6 +84,10 @@ dcl-proc choose;
       iter;
     endif;
     openMenu(companies(chosen).library);
+    // The menu says so when they want another company. Else they are done
+    if CMSG = '' and not wantsAnother();
+      leave;
+    endif;
 
     // An administrator may have changed what they may go into
     result = user_companies(companies: count);
@@ -117,10 +125,21 @@ dcl-proc openMenu;
   end-pi;
   dcl-s command varchar(100);
 
-  command = library + '/KEELMENU';
   monitor;
+    command = 'ADDENVVAR ENVVAR(KEEL_NEXT) VALUE(EXIT) REPLACE(*YES)';
+    qcmdexc(command: %len(command));
+    command = library + '/KEELMENU';
     qcmdexc(command: %len(command));
   on-error;
     CMSG = 'That company couldn''t be opened. See the job log.';
   endmon;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc wantsAnother;
+  dcl-pi *n ind end-pi;
+  dcl-s value pointer;
+
+  value = getenv('KEEL_NEXT');
+  return (value <> *null and %str(value) = 'COMPANY');
 end-proc;

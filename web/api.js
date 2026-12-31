@@ -173,7 +173,7 @@ route('DELETE', '/session', 'Sign out', { needs: ANYONE, browser: true, cookie: 
 });
 
 route('GET', '/tokens', 'Your tokens for programs', { needs: ANYONE, browser: true }, async ({ user }) => read(
-  `SELECT S.ID, S.NAME, COALESCE(NULLIF(C.NAME, ''), C.LIBRARY) AS COMPANY, CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
+  `SELECT S.ID, S.NAME, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS COMPANY, CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
      FROM KLSESS S JOIN KLCOMP C ON C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y')
     WHERE S.USERID = ? AND S.KIND = 'T' ORDER BY S.ID`, [user.id]));
 

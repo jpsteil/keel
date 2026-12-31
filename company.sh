@@ -1,8 +1,8 @@
 #!/QOpenSys/usr/bin/sh
 # Add another company to Keel, in a library of its own.
 #   sh company.sh LIBRARY "Company name"
-# The library must be there already, and be empty. Those who are
-# administrators in the main company become administrators in it.
+# The library must be there already, and be empty. The main company's
+# administrators have every right in it.
 # Run it again with a company's library to build that company again, which has
 # to be done after each new version of Keel. The name is then left as it is.
 
@@ -23,7 +23,7 @@ cl() {
 }
 statements() {
   rm -f "$here/company.sql"
-  /usr/bin/qsh -c 'touch -C 1208 "$1"' "$here/company.sql" "$here/company.sql"
+  /usr/bin/qsh -c 'touch -C 1208 "$1"' "$here/company.sql" "$here/company.sql" < /dev/null
   cat > "$here/company.sql"
   cl "RUNSQLSTM SRCSTMF('$here/company.sql') COMMIT(*NONE) NAMING(*SQL)"
   rm -f "$here/company.sql"
@@ -60,10 +60,6 @@ END
 
 statements <<END
 UPDATE $lib.KLSET SET NAME = '$name' WHERE NAME = '' AND '$name' <> '';
-INSERT INTO $lib.KLUSERRL (USERID, ROLEID)
-  SELECT M.USERID, R.ID FROM $main.KLMAY M JOIN $lib.KLROLE R ON R.ISADMIN = 'Y'
-   WHERE M.CODE = 'admin' AND NOT EXISTS (SELECT 1 FROM $lib.KLMAY L WHERE L.CODE = 'admin')
-     AND NOT EXISTS (SELECT 1 FROM $lib.KLUSERRL X WHERE X.USERID = M.USERID AND X.ROLEID = R.ID);
 UPDATE $main.KLCOMP SET ACTIVE = 'Y' WHERE LIBRARY = '$lib';
 END
 KEEL_LIB=$lib KEEL_MAIN=$main sh "$here/build.sh" klenter || exit 1
