@@ -7,6 +7,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLORDR_H
 
@@ -75,7 +76,8 @@ dcl-proc readOrder;
   endif;
 
   exec sql declare ordlines cursor with hold for
-    select l.itemid, i.sku, i.name, l.qty, l.price, l.shipped
+    select l.itemid, i.sku, i.name, l.qty, l.price, l.shipped,
+           l.unit, l.num, l.den
       from klordln l join klitem i on i.id = l.itemid
      where l.orderid = :id and l.active = 'Y'
      order by l.lineno
@@ -122,6 +124,7 @@ dcl-proc order_check export;
   dcl-s active char(1);
   dcl-s amount packed(13: 2);
   dcl-s total  packed(15: 2) inz(0);
+  dcl-s stock  packed(19: 6);
 
   if order.id = 0;
     first = user_may('orders.add');
@@ -170,8 +173,22 @@ dcl-proc order_check export;
       elseif lines(i).qty <= 0;
         result = problem('': 'Type a quantity above 0.');
       elseif lines(i).price < 0;
-        result = problem('': 'The price can''t be below 0.');
+        result = problem('': 'The %s can''t be below 0.');
       else;
+        result = unit_factor(item.id: lines(i).unit: lines(i).num:
+                             lines(i).den);
+        if result.ok;
+          result = unit_convert(lines(i).qty: lines(i).num: lines(i).den:
+                                3: stock);
+        endif;
+        if result.ok and stock = 0;
+          result = problem('': 'That is too little to count in '
+                             + item.unit + '.');
+        elseif result.ok and stock > 9999999999.999;
+          result = problem('': 'That quantity is too large.');
+        endif;
+      endif;
+      if result.ok;
         monitor;
           eval(h) amount = lines(i).qty * lines(i).price;
           total += amount;
@@ -290,8 +307,9 @@ dcl-proc writeOrder;
   for i = 1 to count;
     lin = lines(i);
     exec sql insert into klordln
-                    (orderid, lineno, itemid, qty, price)
-             values (:ord.id, :i, :lin.itemid, :lin.qty, :lin.price);
+                    (orderid, lineno, itemid, qty, price, unit, num, den)
+             values (:ord.id, :i, :lin.itemid, :lin.qty, :lin.price,
+                     :lin.unit, :lin.num, :lin.den);
     if sqlcode < 0;
       return sqlProblem('save the lines');
     endif;
@@ -304,7 +322,7 @@ end-proc;
 
 // ---------------------------------------------------------------
 // What changed in the lines, for the log.  The ones just replaced have
-// numbers above last.  An item's lines count as one
+// numbers above last.  An item's lines in one unit count as one
 // ---------------------------------------------------------------
 dcl-proc logLines;
   dcl-pi *n likeds(result_t);
@@ -314,26 +332,32 @@ dcl-proc logLines;
   exec sql
     insert into kllog (kind, recid, field, about, oldval, newval, needs,
                        whoby, logged)
-    with was as (select itemid, sum(qty) as qty, max(price) as price
+    with was as (select itemid, unit, sum(qty) as qty, max(price) as price
                    from klordln
                   where orderid = :ord.id and active = 'N' and lineno > :last
-                  group by itemid),
-         now as (select itemid, sum(qty) as qty, max(price) as price
+                  group by itemid, unit),
+         now as (select itemid, unit, sum(qty) as qty, max(price) as price
                    from klordln
                   where orderid = :ord.id and active = 'Y'
-                  group by itemid),
+                  group by itemid, unit),
          diff as (select coalesce(n.itemid, w.itemid) as itemid,
+                         coalesce(n.unit, w.unit) as unit,
                          coalesce(w.qty, 0) as wasqty,
                          coalesce(n.qty, 0) as nowqty,
                          w.price as wasprice, n.price as nowprice
-                    from was w full join now n on n.itemid = w.itemid)
-    select 'orders', :ord.id, 'qty', i.sku, varchar(d.wasqty),
+                    from was w full join now n
+                      on n.itemid = w.itemid and n.unit = w.unit)
+    select 'orders', :ord.id, 'qty',
+           i.sku concat case when d.unit = i.unit then ''
+                             else ' ' concat d.unit end, varchar(d.wasqty),
            varchar(d.nowqty), '', :ord.changedby,
            current timestamp - current timezone
       from diff d join klitem i on i.id = d.itemid
      where d.wasqty <> d.nowqty
     union all
-    select 'orders', :ord.id, 'price', i.sku, varchar(d.wasprice),
+    select 'orders', :ord.id, 'price',
+           i.sku concat case when d.unit = i.unit then ''
+                             else ' ' concat d.unit end, varchar(d.wasprice),
            varchar(d.nowprice), 'money.price', :ord.changedby,
            current timestamp - current timezone
       from diff d join klitem i on i.id = d.itemid
@@ -583,6 +607,7 @@ dcl-proc writeShipment;
   dcl-s left  int(10);
   dcl-s qty   packed(13: 3);
   dcl-s value packed(13: 2);
+  dcl-s stock packed(13: 3);
   dcl-s who   varchar(30);
 
   // Lock the order first, so nobody else ships or changes it meanwhile
@@ -630,14 +655,19 @@ dcl-proc writeShipment;
       iter;
     endif;
     value = 0;
-    result = item_move(lines(i).itemid: 'S': -qty: value: shp.shipdate:
-                       'Shipment ' + %char(shp.id): set_acct('COGS'));
+    result = inStock(lines(i): qty: stock);
+    if result.ok and stock > 0;
+      result = item_move(lines(i).itemid: 'S': -stock: value: shp.shipdate:
+                         'Shipment ' + %char(shp.id): set_acct('COGS'));
+    endif;
     if not result.ok;
       return problem('line' + %char(i): result.message);
     endif;
     value = -value;
-    exec sql insert into klshipln (shipid, orderid, lineno, qty, cost)
-             values (:shp.id, :shp.orderid, :i, :qty, :value);
+    exec sql insert into klshipln (shipid, orderid, lineno, qty, cost,
+                                   stockqty)
+             values (:shp.id, :shp.orderid, :i, :qty, :value,
+                     :stock);
     if sqlcode < 0;
       return sqlProblem('save the lines');
     endif;
@@ -661,6 +691,31 @@ dcl-proc writeShipment;
     endif;
   endif;
   return fine();
+end-proc;
+
+// ---------------------------------------------------------------
+// What the next qty of a line is in the item's own unit.  It is worked out
+// from all that has shipped, so that the parts add up to the whole
+// ---------------------------------------------------------------
+dcl-proc inStock;
+  dcl-pi *n likeds(result_t);
+    line  likeds(ordline_t) const;
+    qty   packed(13: 3) value;
+    stock packed(13: 3);
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s before packed(19: 6);
+  dcl-s after  packed(19: 6);
+
+  stock = 0;
+  result = unit_convert(line.shipped: line.num: line.den: 3: before);
+  if result.ok;
+    result = unit_convert(line.shipped + qty: line.num: line.den: 3: after);
+  endif;
+  if result.ok;
+    stock = after - before;
+  endif;
+  return result;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -716,7 +771,8 @@ dcl-proc readShip;
   endif;
 
   exec sql declare shiplines cursor with hold for
-    select l.itemid, i.sku, i.name, sl.qty, l.price, l.shipped
+    select l.itemid, i.sku, i.name, sl.qty, l.price, l.shipped,
+           l.unit, l.num, l.den
       from klshipln sl
       join klordln l on l.orderid = sl.orderid
                             and l.lineno = sl.lineno

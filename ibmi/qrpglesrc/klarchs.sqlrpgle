@@ -74,6 +74,10 @@ dcl-proc whatIs;
     when kind = 'entries';
       what.right = 'entries.archive';
       what.table = 'KLENTRY';
+    when kind = 'units';
+      what.right = 'units.archive';
+      what.table = 'KLUNIT';
+      what.own = *on;
   endsl;
   return what;
 end-proc;
@@ -284,6 +288,20 @@ dcl-proc unfinished;
       elseif left > 0;
         return problem('': 'This work order isn''t finished yet.');
       endif;
+    when kind = 'units';
+      exec sql select count(*) into :left
+               from klunit u cross join klitem i
+              where u.id = :id and i.active = 'Y'
+                and (u.code in (i.unit, i.sellunit, i.buyunit)
+                 or exists (select 1 from klitunit x where x.itemid = i.id
+                               and x.unit = u.code and x.active = 'Y')
+                 or exists (select 1 from klbom b where b.partid = i.id
+                               and b.unit = u.code and b.active = 'Y'));
+      if sqlcode < 0;
+        return sqlProblem('check for unfinished business');
+      elseif left > 0;
+        return problem('': 'There are still items that use this unit.');
+      endif;
   endsl;
   return fine();
 end-proc;
@@ -351,7 +369,7 @@ dcl-proc arch_set export;
   if sqlcode < 0;
     return sqlProblem('do that for its payments');
   endif;
-  if kind <> 'moves' and kind <> 'credits';
+  if kind <> 'moves' and kind <> 'credits' and kind <> 'units';
     if archive;
       log_event(kind: id: 'archived');
     else;

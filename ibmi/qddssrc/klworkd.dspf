@@ -56,6 +56,9 @@
      A*  Add one
      A          R ADPNL
      A                                      CF04(04)
+     A                                      RTNCSRLOC(*RECNAME &AREC &AFLD)
+     A            AREC          10A  H
+     A            AFLD          10A  H
      A                                  1  3'KLWORKR'
      A                                  1 29'Keel - Add a work order'
      A                                      COLOR(WHT)
@@ -66,6 +69,9 @@
      A                                  6  3'Quantity  . .'
      A            AQTY           9Y 3B  6 18EDTCDE(3)DSPATR(UL)
      A  71                                  DSPATR(RI PC)
+     A            AUNIT          6A  B  6 32DSPATR(UL)
+     A  73                                  DSPATR(RI PC)
+     A                                  6 40'Unit. Blank is the item''s own'
      A                                  8  3'Due . . . . .'
      A            ADUE          10A  B  8 18DSPATR(UL)
      A  72                                  DSPATR(RI PC)
@@ -78,9 +84,10 @@
      A*  One work order and its parts
      A          R LNSFL                     SFL
      A            LSKU          20A  O 10  3
-     A            LNAME         26A  O 10 25
-     A            LNEED          9Y 3O 10 52EDTCDE(1)
-     A            LONHAND       11Y 3O 10 65EDTCDE(1)
+     A            LNAME         20A  O 10 25
+     A            LNEED          9Y 3O 10 47EDTCDE(1)
+     A            LUNIT          6A  O 10 59
+     A            LONHAND       11Y 3O 10 66EDTCDE(1)
      A  41                                  COLOR(RED)
      A          R LNCTL                     SFLCTL(LNSFL)
      A                                      SFLSIZ(0010)
@@ -97,6 +104,7 @@
      A            PITEM         62A  O  3 18
      A                                  4  3'Quantity  . .'
      A            PQTY          13Y 3O  4 18EDTCDE(1)
+     A            PUNIT          6A  O  4 37
      A                                  5  3'Status  . . .'
      A            PSTATUS       60A  O  5 18
      A  53                              6  3'Date  . . . .'
@@ -110,9 +118,11 @@
      A                                      COLOR(WHT)
      A                                  9 25'Name'
      A                                      COLOR(WHT)
-     A                                  9 57'Needed'
+     A                                  9 52'Needed'
      A                                      COLOR(WHT)
-     A                                  9 71'In stock'
+     A                                  9 59'Unit'
+     A                                      COLOR(WHT)
+     A                                  9 72'In stock'
      A                                      COLOR(WHT)
      A          R LNFOOT
      A            PKEYS         76A  O 22  3COLOR(BLU)

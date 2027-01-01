@@ -1,0 +1,63 @@
+     A* Keel: how an item's units convert.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R LNSFL                     SFL
+     A            LUQTY          9Y 4B  8  3EDTCDE(4)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  42                                  DSPATR(RI)
+     A  44                                  DSPATR(PC)
+     A            LUNIT          6A  B  8 16
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  41                                  DSPATR(RI)
+     A  45                                  DSPATR(PC)
+     A                                  8 25'='
+     A            LSQTY          9Y 4B  8 29EDTCDE(4)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  42                                  DSPATR(RI)
+     A            LKEPT          6A  O  8 42
+     A            LNAME         30A  O  8 50
+     A          R LNCTL                     SFLCTL(LNSFL)
+     A                                      SFLSIZ(0013)
+     A                                      SFLPAG(0012)
+     A                                      OVERLAY
+     A N50                                  CF04(04)
+     A                                      CF08(08)
+     A                                      SFLCSRRRN(&LCSRRRN)
+     A  34                                  SFLDSP
+     A N35                                  SFLDSPCTL
+     A  35                                  SFLCLR
+     A  36                                  SFLEND(*MORE)
+     A            LTOPREC        4S 0H      SFLRCDNBR
+     A            LCSRRRN        5S 0H
+     A                                  1  3'KLITUNR'
+     A                                  1 30'Keel - Units of an item'
+     A                                      COLOR(WHT)
+     A                                  3  3'Item  . . . .'
+     A            PITEM         62A  O  3 18
+     A                                  4  3'Kept in . . .'
+     A            PKEPT         40A  O  4 18
+     A                                  5  3'Say what is in a pack: 12 EA'
+     A                                      COLOR(BLU)
+     A                                  5 32'= 1 BOX. Dozens etc. follow.'
+     A                                      COLOR(BLU)
+     A                                  7  5'Quantity'
+     A                                      COLOR(WHT)
+     A                                  7 16'Unit'
+     A                                      COLOR(WHT)
+     A                                  7 31'Quantity'
+     A                                      COLOR(WHT)
+     A                                  7 42'Unit'
+     A                                      COLOR(WHT)
+     A                                  7 50'Name'
+     A                                      COLOR(WHT)
+     A          R LNFOOT
+     A            PKEYS         76A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

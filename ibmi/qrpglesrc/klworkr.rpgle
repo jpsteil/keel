@@ -20,6 +20,7 @@ dcl-f KLWORKD workstn extdesc('KLWORKD') extfile(*extdesc)
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLNOTE_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLWORK_H
 
@@ -28,6 +29,7 @@ dcl-pr pick extpgm('KLPICKR');
   search varchar(40) const;
   id     int(10);
   code   varchar(20);
+  about  varchar(10) const options(*nopass);
 end-pr;
 
 dcl-ds ind len(99) qualified;
@@ -50,7 +52,7 @@ dcl-ds ind len(99) qualified;
   askDate   ind pos(53);
   askMade   ind pos(54);
   isError   ind pos(61);
-  bad       ind pos(70) dim(3);
+  bad       ind pos(70) dim(4);
   hidePrice  ind pos(91);
   hideCost   ind pos(92);
   hideCredit ind pos(93);
@@ -277,6 +279,7 @@ dcl-proc addWork;
   ASKU = '';
   ANAME = '';
   AQTY = 0;
+  AUNIT = '';
   ADUE = %char(%date(): *iso);
   AMSG = '';
   ind.bad = *off;
@@ -293,6 +296,7 @@ dcl-proc addWork;
       return;
     endif;
     ASKU = item.sku;
+    AUNIT = item.unit;
     ANAME = item.name;
     ind.bad(2) = *on;           // on to the quantity
   endif;
@@ -309,13 +313,27 @@ dcl-proc addWork;
     AMSG = '';
     ind.bad = *off;
 
-    if ind.prompt;
+    if ind.prompt and AFLD = 'AUNIT';
+      result = item_find(%trim(ASKU): item);
+      if result.ok;
+        pick('N': '': id: code: %char(item.id));
+        if id > 0;
+          AUNIT = code;
+        endif;
+        ind.bad(4) = *on;
+      else;
+        AMSG = result.message;
+        ind.bad(1) = *on;
+      endif;
+      iter;
+    elseif ind.prompt;
       pick('M': %trim(ASKU): id: code);
       if id > 0;
         ASKU = code;
         result = item_get(id: item);
         if result.ok;
           ANAME = item.name;
+          AUNIT = item.unit;
         endif;
         ind.bad(2) = *on;       // on to the quantity
       endif;
@@ -331,6 +349,7 @@ dcl-proc addWork;
     clear work;
     work.sku = %trim(ASKU);
     work.qty = AQTY;
+    work.unit = %trim(AUNIT);
     work.duedate = %date(ADUE: *iso);
     result = work_add(work);
     if result.ok;
@@ -342,6 +361,7 @@ dcl-proc addWork;
     ind.bad(1) = (result.field = 'sku');
     ind.bad(2) = (result.field = 'qty');
     ind.bad(3) = (result.field = 'duedate');
+    ind.bad(4) = (result.field = 'unit');
   enddo;
 end-proc;
 
@@ -396,6 +416,7 @@ dcl-proc showWork;
   endsl;
   PITEM = work.sku + '  ' + work.name;
   PQTY = work.qty;
+  PUNIT = work.unit;
   PSTATUS = statusText(work.status) + ', due '
           + %char(work.duedate: *iso);
   if work.status = 'D';
@@ -423,6 +444,7 @@ dcl-proc showWork;
     LSKU = parts(lrrn).sku;
     LNAME = parts(lrrn).name;
     LNEED = parts(lrrn).need;
+    LUNIT = parts(lrrn).kept;
     LONHAND = parts(lrrn).onhand;
     ind.short = (work.status = 'O'
                  and parts(lrrn).onhand < parts(lrrn).need);

@@ -55,9 +55,10 @@
      A*  One receipt, and its bill
      A          R LNSFL                     SFL
      A            LSKU          20A  O 12  3
-     A            LNAME         26A  O 12 25
-     A            LQTY           9Y 3O 12 53EDTCDE(1)
-     A            LCOST          9Y 4O 12 67EDTCDE(1)
+     A            LNAME         23A  O 12 25
+     A            LQTY           9Y 3O 12 50EDTCDE(1)
+     A            LUNIT          6A  O 12 62
+     A            LCOST          9Y 4O 12 69EDTCDE(1)
      A  92                                  DSPATR(ND)
      A          R LNCTL                     SFLCTL(LNSFL)
      A                                      SFLSIZ(0008)
@@ -97,9 +98,11 @@
      A                                      COLOR(WHT)
      A                                 11 25'Name'
      A                                      COLOR(WHT)
-     A                                 11 56'Quantity'
+     A                                 11 53'Quantity'
      A                                      COLOR(WHT)
-     A N92                             11 74'Cost'
+     A                                 11 62'Unit'
+     A                                      COLOR(WHT)
+     A N92                             11 76'Cost'
      A                                      COLOR(WHT)
      A          R LNFOOT
      A            PKEYS         76A  O 22  3COLOR(BLU)

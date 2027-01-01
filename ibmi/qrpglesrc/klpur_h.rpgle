@@ -23,6 +23,9 @@ dcl-ds poline_t qualified template;
   qty     packed(13: 3);
   cost    packed(11: 4);
   received packed(13: 3);
+  unit    varchar(6);         // qty, cost and received are in this
+  num     packed(31: 14);     // qty * num / den is in the item's own
+  den     packed(31: 14);     // unit. both are filled in for you
 end-ds;
 
 dcl-ds rcpt_t qualified template;
@@ -52,7 +55,8 @@ dcl-pr po_check likeds(result_t);
 end-pr;
 
 // Id 0 adds one.  Otherwise changed must be as it was read, and nothing
-// may have been received.  Lines need sku, qty and cost.  A line at fault
+// may have been received.  Lines need sku, qty and cost, and a unit if
+// it isn't the item's own.  A line at fault
 // comes back as field 'line' and its number
 dcl-pr po_save likeds(result_t);
   po    likeds(po_t);

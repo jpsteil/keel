@@ -4,7 +4,7 @@
 // the stock and the books, and can be brought back.  Copy KLCOMM_H first.
 //
 // Kind is customers, vendors, items, moves, accounts, orders, shipments,
-// invoices, credits, pos, receipts, bills, work or entries.
+// invoices, credits, pos, receipts, bills, work, entries or units.
 
 // May this be archived (or brought back) now, by this user?
 dcl-pr arch_check likeds(result_t);

@@ -25,6 +25,9 @@ dcl-ds ordline_t qualified template;
   qty     packed(13: 3);
   price   packed(11: 2);
   shipped packed(13: 3);
+  unit    varchar(6);         // qty, price and shipped are in this
+  num     packed(31: 14);     // qty * num / den is in the item's own
+  den     packed(31: 14);     // unit. both are filled in for you
 end-ds;
 
 dcl-ds ship_t qualified template;
@@ -55,7 +58,8 @@ dcl-pr order_check likeds(result_t);
 end-pr;
 
 // Id 0 adds one.  Otherwise changed must be as it was read, and nothing
-// may have shipped.  Lines need sku, qty and price.  A line at fault
+// may have shipped.  Lines need sku, qty and price, and a unit if
+// it isn't the item's own.  A line at fault
 // comes back as field 'line' and its number.  Over the customer's credit
 // limit, the order is saved on hold
 dcl-pr order_save likeds(result_t);

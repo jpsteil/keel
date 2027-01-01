@@ -2,10 +2,10 @@
 // API at /api, so it can do nothing that the API doesn't allow.
 // Lists are described in views.js and drawn by list.js. Here are the forms.
 
-import { me, setMe, root, page, h, tag, get, post, put, call, can, mayOpen, money, cost, qty, isHidden, table, totalRow, form, dialog, pick, lineEditor, ApiError } from './ui.js';
-import { VIEWS, ORDER, PO, WORK, ACCOUNT_TYPES, ITEM_TYPES, MOVES, YES_NO } from './views.js';
+import { me, setMe, root, page, h, tag, get, post, put, call, can, mayOpen, money, cost, qty, isHidden, table, totalRow, form, dialog, pick, lineEditor, unitText, ApiError } from './ui.js';
+import { VIEWS, ORDER, PO, WORK, ACCOUNT_TYPES, ITEM_TYPES, MOVES, UNIT_KINDS, YES_NO } from './views.js';
 import { show, sheet, stat, figure, say, go, link, act, ask, oops, appsPage, dirty, mayLeave } from './shell.js';
-import { listPage } from './list.js';
+import { listPage, subList, subTable } from './list.js';
 
 const render = () => page.render();
 const pages = { home: appsPage };
@@ -59,7 +59,9 @@ function recordPage(name, { kind, what = kind.toLowerCase(), path = `/${name}`, 
     sheet('New', { kind, heading: `New ${what}`, edit: { isNew: true, fields: list.map((f) => ({ ...f, readonly: false })), save: save(list, null) } });
   };
   pages[`${name}/one`] = async ([key]) => {
-    const [record, list] = await Promise.all([get(`${path}/${key}`), mine()]);
+    const [record, all] = await Promise.all([get(`${path}/${key}`), mine()]);
+    // Only the units this item can be had in
+    const list = all.map((f) => (f.ofItem ? { ...f, itemid: record.id } : f));
     const more = extra ? await extra(record) : {};
     const known = list.map((f) => [f.label, told(f, record[f.name])]);
     sheet(title(record), {
@@ -124,37 +126,52 @@ recordPage('vendors', {
 recordPage('items', {
   kind: 'Item', right: 'items', title: (r) => `${r.sku} ${r.name}`, fields: [
     { name: 'sku', label: 'Item', max: 20 }, { name: 'name', label: 'Name', max: 40 },
-    { name: 'type', label: 'Type', type: 'choice', options: ITEM_TYPES, value: 'B' }, { name: 'unit', label: 'Unit', max: 6, value: 'EA' },
+    { name: 'type', label: 'Type', type: 'choice', options: ITEM_TYPES, value: 'B' }, { name: 'unit', label: 'Kept in', type: 'unit', value: 'EA', hint: 'The unit of its stock, price and cost' },
+    { name: 'sellunit', label: 'Sold in', type: 'unit', ofItem: true, blank: 'As it is kept', hint: 'For new orders' }, { name: 'buyunit', label: 'Bought in', type: 'unit', ofItem: true, blank: 'As it is kept', hint: 'For new purchase orders' },
     { name: 'price', label: 'Price', type: 'number', needs: 'money.price' }, { name: 'reorder', label: 'Reorder at', type: 'number', hint: 'Low when stock is at or under this' }],
   extra: async (item) => {
-    const [moves, parts] = await Promise.all([get(`/items/${item.id}/movements`), item.type === 'M' ? get(`/items/${item.id}/parts`) : []]);
+    const [units, moves, parts] = await Promise.all([get(`/items/${item.id}/units`), subList('movements', [[['itemid', 'is', item.id]]], { without: ['what', 'sku', 'name', 'itemid', 'unit'], empty: 'Nothing here yet.',
+      columns: ['date', ['kind', { wide: true }], ['qty', { format: 'qty', sum: true }], ['value', { format: 'money', sum: true }], 'ref', 'movedby', ['entryid', { text: (r) => (r.entryid ? to(`entries/${r.entryid}`, r.entryid) : '') }]] }), item.type === 'M' ? get(`/items/${item.id}/parts`) : []]);
     const adjust = () => dialog('Adjust stock', {
-      about: `There are ${qty(item.onhand)} now. Type how many to add, or a number below 0 to take away.`,
-      fields: [{ name: 'qty', label: 'Change', type: 'number' }, dateField(), { name: 'ref', label: 'Reason', max: 20 },
-        can('money.cost') && { name: 'unitcost', label: 'Cost of each, when adding', type: 'number', hint: 'Blank means the average' }].filter(Boolean),
+      about: `There are ${qty(item.onhand)} ${item.unit} now. Type how many to add, or a number below 0 to take away.`,
+      fields: [{ name: 'qty', label: 'Change', type: 'number' }, { name: 'unit', label: 'Unit', type: 'choice', value: item.unit, options: Object.fromEntries(units.usable.map((u) => [u.unit, unitText({ ...u, stockunit: item.unit })])) }, dateField(), { name: 'ref', label: 'Reason', max: 20 },
+        can('money.cost') && { name: 'unitcost', label: 'Cost of each, when adding', type: 'number', hint: 'In that unit. Blank means the average' }].filter(Boolean),
       button: 'Adjust',
       save: async (v) => { await post(`/items/${item.id}/stock`, { ...v, kind: 'A' }); say('Stock was adjusted.'); render(); },
     });
     const editParts = () => {
-      const lines = lineEditor([{ name: 'sku', label: 'Item', from: 'item' }, { name: 'qty', label: 'For one' }], parts);
+      const lines = lineEditor([{ name: 'sku', label: 'Item', from: 'item' }, { name: 'qty', label: 'For one' }, { name: 'unit', label: 'Unit', units: (row) => row.unit }], parts);
       dialog(`What one ${item.sku} is made of`, {
         wide: true, fields: [], more: [lines.node], save: async () => { await put(`/items/${item.id}/parts`, { lines: lines.read() }); say('The parts list was saved.'); render(); },
+      });
+    };
+    const editUnits = () => {
+      const lines = lineEditor([{ name: 'unit', label: 'Unit', unit: true, except: item.unit, fill: (_, set) => set('unitqty', '1') }, { name: 'unitqty', label: 'This many' }, { name: 'stockqty', label: `is this many ${item.unit}` }], units.lines);
+      dialog(`Units of ${item.sku}`, {
+        about: `Say what is in a pack, such as 1 BOX is 12 ${item.unit}. Units of the same kind, such as feet and inches, convert by themselves. Orders already saved keep the conversion they had.`,
+        wide: true, fields: [], more: [lines.node], save: async () => { await put(`/items/${item.id}/units`, { lines: lines.read() }); say('The units were saved.'); render(); },
       });
     };
     const its = [[['itemid', 'is', item.id]]];
     const mine = only('itemid', item.id, item.sku);
     return {
-      actions: [can('items.stock') && act('Adjust stock', adjust, true), item.type === 'M' && can('items.parts') && act('Change parts list', editParts)],
+      actions: [can('items.stock') && act('Adjust stock', adjust, true), item.type === 'M' && can('items.parts') && act('Change parts list', editParts), can('items.change') && act('Change units', editUnits)],
       stats: [figure(`${item.unit} in stock`, qty(item.onhand)), figure('Average cost', cost(item.cost)), figure('Worth', money(item.value)),
         stat('Stock movements', 'movements', its, mine), item.type === 'M' && stat('Work orders', 'work-orders', its, mine)],
       tabs: [
-        item.type === 'M' && ['Made of', table(parts, [['Item', 'sku'], ['Name', 'name', 'wide'], ['For one', 'qty', 'parts'], ['In stock', 'onhand', 'qty']],
+        item.type === 'M' && ['Made of', subTable(parts, [['Item', 'sku'], ['Name', 'name', 'wide'], ['For one', 'qty', 'parts'], ['Unit', 'unit'], ['In stock', (p) => `${qty(p.onhand)} ${p.stockunit}`]],
           { link: (r) => `#/items/${r.itemid}`, empty: 'It has no parts list yet.' })],
-        ['In and out of stock', table(moves.slice(0, 50), [['Date', 'date'], ['What', (r) => MOVES[r.kind]], ['Quantity', 'qty', 'qty'], ['Value', 'value', 'money'], ['Reference', 'ref'], ['By', 'movedby'],
-          ['Entry', (r) => (r.entryid ? to(`entries/${r.entryid}`, r.entryid) : '')]])],
+        ['In and out of stock', moves],
       ],
     };
   },
+});
+
+recordPage('units', {
+  kind: 'Unit of measure', what: 'unit of measure', right: 'units', title: (r) => `${r.code} ${r.name}`, fields: [
+    { name: 'code', label: 'Code', max: 6, hint: 'Such as DOZ' }, { name: 'name', label: 'Name', max: 30 },
+    { name: 'kind', label: 'Kind', type: 'choice', options: UNIT_KINDS, value: 'P', hint: 'Those of one kind convert by themselves' },
+    { name: 'factor', label: 'Size', type: 'number', hint: 'How many it counts, or how many grams, millimeters, square centimeters, milliliters or minutes it is. 0 for a pack, as each item says what is in it' }],
 });
 
 // ---- Sales and purchase orders ----------------------------------
@@ -173,7 +190,7 @@ function orderPages(name, o) {
   const editor = (order, party) => {
     const lines = lineEditor([
       { name: 'sku', label: 'Item', from: 'item', fill: (item, set) => set(o.price, String(item[o.price])) },
-      { name: 'qty', label: 'Quantity' }, { name: o.price, label: o.priceLabel }], order ? order.lines : [], { total: amount, least: order ? order.lines.length + 1 : 3 });
+      { name: 'qty', label: 'Quantity' }, { name: 'unit', label: 'Unit', units: (item) => item[o.unit] || item.unit, price: o.price, places: o.places }, { name: o.price, label: o.priceLabel }], order ? order.lines : [], { total: amount, least: order ? order.lines.length + 1 : 3 });
     return {
       lines, isNew: !order,
       fields: [{ name: o.party, label: o.partyLabel, type: 'pick', from: o.from }, dateField(), { name: 'ref', label: 'Their order number', max: 20 }],
@@ -201,8 +218,8 @@ function orderPages(name, o) {
       dialog(`${o.verb} order ${id}`, {
         wide: true, fields: [dateField(), ...moveFields], button: o.verb,
         more: [h('div', { class: 'scroll' }, h('table', { class: 'edit' },
-          h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Name'), h('th', { class: 'num' }, 'Left'), h('th', { class: 'num' }, o.now))),
-          h('tbody', {}, left.map((l, i) => h('tr', { 'data-used': '' }, h('td', {}, l.sku), h('td', { class: 'wide' }, l.name), h('td', { class: 'num' }, qty(l.left)), h('td', { class: 'num' }, inputs[i]))))))],
+          h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Name'), h('th', { class: 'num' }, 'Left'), h('th', { class: 'num' }, o.now), h('th', {}, 'Unit'))),
+          h('tbody', {}, left.map((l, i) => h('tr', { 'data-used': '' }, h('td', {}, l.sku), h('td', { class: 'wide' }, l.name), h('td', { class: 'num' }, qty(l.left)), h('td', { class: 'num' }, inputs[i]), h('td', {}, l.unit))))))],
         save: async (values) => {
           const made = await post(`/${name}/${id}/${o.move}`, { ...values, lines: inputs.map((input) => ({ qty: input.value.trim() })) });
           say(`${o.madeName} ${made.id} was made.`);
@@ -225,7 +242,7 @@ function orderPages(name, o) {
       foot: lastChanged(order),
       ...(edit ? { edit, tabs: [['Order lines', edit.lines.node]] } : {
         groups: [[[o.partyLabel, to(`${o.partyPage}/${order[o.party]}`, order[o.partyName])], ['Date', order.date]], [['Their order number', order.ref]]],
-        tabs: [['Order lines', table(order.lines, [['Item', 'sku'], ['Name', 'name', 'wide'], ['Quantity', 'qty', 'qty'], [o.doneLabel, o.done, 'qty'], [o.priceLabel, o.price, o.format],
+        tabs: [['Order lines', subTable(order.lines, [['Item', 'sku'], ['Name', 'name', 'wide'], ['Quantity', 'qty', 'qty'], ['Unit', 'unit'], [o.doneLabel, o.done, 'qty'], [o.priceLabel, o.price, o.format],
           ['Amount', (l) => Math.round(l.qty * l[o.price] * 100) / 100, 'money']], { link: (l) => `#/items/${l.itemid}`, foot: (n) => totalRow(n, 'Total', order.total) })]],
       }),
     });
@@ -233,13 +250,13 @@ function orderPages(name, o) {
 }
 orderPages('orders', {
   kind: 'Sales order', right: 'orders', moveRight: 'orders.ship', picks: true, stages: ORDER, party: 'custid', partyName: 'custname', partyLabel: 'Customer', partyPage: 'customers', from: 'customer',
-  price: 'price', priceLabel: 'Price', format: 'money', done: 'shipped', doneLabel: 'Shipped', doneWord: 'shipped', verb: 'Ship', move: 'ship', now: 'Ship now',
+  price: 'price', priceLabel: 'Price', places: 2, unit: 'sellunit', format: 'money', done: 'shipped', doneLabel: 'Shipped', doneWord: 'shipped', verb: 'Ship', move: 'ship', now: 'Ship now',
   madeName: 'Shipment', madePage: 'shipments', link: 'orderid', after: [['Shipments', 'shipments'], ['Invoices', 'invoices']],
   moveFields: [{ name: 'carrier', label: 'Carrier', max: 20 }, { name: 'tracking', label: 'Tracking', max: 30 }, { name: 'freight', label: 'Freight to charge', type: 'number', needs: 'money.price' }],
 });
 orderPages('purchase-orders', {
   kind: 'Purchase order', right: 'pos', moveRight: 'pos.receive', stages: PO, party: 'vendid', partyName: 'vendname', partyLabel: 'Vendor', partyPage: 'vendors', from: 'vendor',
-  price: 'cost', priceLabel: 'Cost', format: 'cost', done: 'received', doneLabel: 'Received', doneWord: 'received', verb: 'Receive', move: 'receive', now: 'Received now',
+  price: 'cost', priceLabel: 'Cost', places: 4, unit: 'buyunit', format: 'cost', done: 'received', doneLabel: 'Received', doneWord: 'received', verb: 'Receive', move: 'receive', now: 'Received now',
   madeName: 'Receipt', madePage: 'receipts', link: 'poid', after: [['Receipts', 'receipts'], ['Bills', 'bills']],
   moveFields: [{ name: 'ref', label: 'Packing slip', max: 20 }],
 });
@@ -251,12 +268,12 @@ pages['orders/pick'] = async ([id]) => {
     h('div', { class: 'sheet' }, h('div', { class: 'titles' }, h('span', {}, 'Picking list for sales order'), h('h2', {}, id)),
       h('div', { class: 'groups' }, [[['Customer', order.custname], ['Order date', order.date]], [['Their number', order.ref || '–'], ['Printed', me.today]]].map((g) => h('dl', {}, g.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))))),
       table(order.lines, [['Item', 'sku'], ['Name', 'name', 'wide'], ['To pick', 'leftqty', 'qty'], ['Unit', 'unit'],
-        ['In stock', (l) => (l.onhand < l.leftqty ? h('span', { class: 'late' }, `${qty(l.onhand)} short`) : l.onhand), 'qty'], ['Picked', () => '________']], { empty: 'Everything has shipped.' })));
+        ['In stock', (l) => (l.onhand < l.leftstock ? h('span', { class: 'late' }, `${qty(l.onhand)} ${l.stockunit}, short`) : `${qty(l.onhand)} ${l.stockunit}`)], ['Picked', () => '________']], { empty: 'Everything has shipped.' })));
 };
 
 // ---- Shipments and receipts, invoices and bills -----------------
 
-const LINES = (price, format) => [['Item', 'sku'], ['Name', 'name', 'wide'], ['Quantity', 'qty', 'qty'], [price === 'cost' ? 'Cost' : 'Price', price, format]];
+const LINES = (price, format) => [['Item', 'sku'], ['Name', 'name', 'wide'], ['Quantity', 'qty', 'qty'], ['Unit', 'unit'], [price === 'cost' ? 'Cost' : 'Price', price, format]];
 
 pages['shipments/one'] = async ([id]) => {
   const s = await get(`/shipments/${id}`);
@@ -269,7 +286,7 @@ pages['shipments/one'] = async ([id]) => {
     }), true),
     groups: [[['Customer', to(`customers/${s.custid}`, s.custname)], ['Order', to(`orders/${s.orderid}`, s.orderid)], ['Invoice', s.invoiceid ? to(`invoices/${s.invoiceid}`, s.invoiceid) : 'Not yet']],
       [['Shipped', `${s.date} by ${s.shippedby}`], ['Carrier', s.carrier], ['Tracking', s.tracking], ['Freight', money(s.freight)]]],
-    tabs: [['What was shipped', table(s.lines, LINES('price', 'money'), { link: (l) => `#/items/${l.itemid}` })]],
+    tabs: [['What was shipped', subTable(s.lines, LINES('price', 'money'), { link: (l) => `#/items/${l.itemid}` })]],
   });
 };
 
@@ -285,7 +302,7 @@ pages['receipts/one'] = async ([id]) => {
     }), true),
     groups: [[['Vendor', to(`vendors/${r.vendid}`, r.vendname)], ['Order', to(`purchase-orders/${r.poid}`, r.poid)], ['Bill', r.billid ? to(`bills/${r.billid}`, r.billid) : 'Not yet']],
       [['Received', `${r.date} by ${r.receivedby}`], ['Packing slip', r.ref], ['Goods', money(r.goods)]]],
-    tabs: [['What came', table(r.lines, LINES('cost', 'cost'), { link: (l) => `#/items/${l.itemid}` })]],
+    tabs: [['What came', subTable(r.lines, LINES('cost', 'cost'), { link: (l) => `#/items/${l.itemid}` })]],
   });
 };
 
@@ -307,8 +324,8 @@ function owedPages(name, o) {
       }), true), o.more && o.more(d)],
       groups: [[[o.partyLabel, to(`${o.partyPage}/${d[o.party]}`, d[o.partyName])], ...o.facts(d)],
         [['Date', d.date], ['Due', late(d.due, d.late)], ['Entry', to(`entries/${d.entryid}`, d.entryid)], ['Posted by', d.postedby]]],
-      tabs: [[o.linesName, [table(d.lines, LINES(o.price, o.format), { link: (l) => `#/items/${l.itemid}` }), sums]],
-        [`Payments (${d.payments.length})`, table(d.payments, [['Date', 'date'], ['Amount', 'amount', 'money'], ['Reference', 'ref'], ['By', 'postedby'], ['Entry', (p) => to(`entries/${p.entryid}`, p.entryid)]], { empty: 'None yet.' })],
+      tabs: [[o.linesName, [subTable(d.lines, LINES(o.price, o.format), { link: (l) => `#/items/${l.itemid}` }), sums]],
+        [`Payments (${d.payments.length})`, subTable(d.payments, [['Date', 'date'], ['Amount', 'amount', 'money'], ['Reference', 'ref'], ['By', 'postedby'], ['Entry', (p) => to(`entries/${p.entryid}`, p.entryid)]], { empty: 'None yet.' })],
         o.after && o.after(d)],
     });
   };
@@ -328,7 +345,7 @@ owedPages('invoices', {
       render();
     },
   })),
-  after: (d) => d.credits.length > 0 && [`Credit notes (${d.credits.length})`, table(d.credits, [['Note', 'id', 'id'], ['Date', 'date'], ['What', (c) => (c.kind === 'V' ? 'Voided' : 'Credited')], ['Reason', 'reason', 'wide'],
+  after: (d) => d.credits.length > 0 && [`Credit notes (${d.credits.length})`, subTable(d.credits, [['Note', 'id', 'id'], ['Date', 'date'], ['What', (c) => (c.kind === 'V' ? 'Voided' : 'Credited')], ['Reason', 'reason', 'wide'],
     ['Amount', 'total', 'money'], ['Refunded', 'refund', 'money'], ['Back in stock', (c) => (c.restock === 'Y' ? 'Yes' : 'No')], ['By', 'postedby'],
     ['Entry', (c) => (c.entryid ? to(`entries/${c.entryid}`, c.entryid) : '')]])],
 });
@@ -354,17 +371,20 @@ agedPage('payables', 'What we owe', 'Vendor', 'bills', 'vendid');
 
 pages['work-orders/new'] = async (_, query) => {
   const made = await wanted('/items', query.itemid);
+  const unit = () => document.querySelector('[name=unit]');
   sheet('New', {
     kind: 'Work order', heading: 'New work order', stages: WORK, stage: 'O', rare: 'X', edit: {
-      isNew: true, values: made?.type === 'M' ? { item: { id: made.sku, text: made.sku } } : {}, fields: [{ name: 'item', label: 'Item to make', type: 'pick', from: 'made' }, { name: 'qty', label: 'Quantity', type: 'number' }, dateField('Due')],
+      isNew: true, values: made?.type === 'M' ? { item: { id: made.sku, text: made.sku } } : {}, fields: [{ name: 'item', label: 'Item to make', type: 'pick', from: 'made', onpick: (item) => unit().offer(item.id) }, { name: 'qty', label: 'Quantity', type: 'number' }, { name: 'unit', label: 'Unit', type: 'unit', waits: true, itemid: made?.type === 'M' ? made.id : undefined }, dateField('Due')],
       save: async (v) => {
         const sku = document.querySelector('[name=item]').value.trim();
-        const order = await post('/work-orders', { sku, qty: v.qty, date: v.date });
+        const order = await post('/work-orders', { sku, qty: v.qty, unit: v.unit, date: v.date });
         say(`Work order ${order.id} was added.`);
         go(`#/work-orders/${order.id}`);
       },
     },
   });
+  // Until it is known which item it is, its units aren't either
+  document.querySelector('[name=item]').addEventListener('input', () => unit().offer());
 };
 pages['work-orders/one'] = async ([id]) => {
   const w = await get(`/work-orders/${id}`);
@@ -378,8 +398,8 @@ pages['work-orders/one'] = async ([id]) => {
       w.status === 'O' && can('work.issue') && act('Issue parts', step('Issue the parts', 'This takes all of them out of stock, or none if any is short.', 'issue', [dateField()], 'Issue', 'The parts were issued.'), true),
       w.status === 'I' && can('work.finish') && act('Finish', step('Finish the order', 'What was made goes into stock, at the cost of the parts.', 'finish', [{ name: 'qty', label: 'How many were made', type: 'number', value: String(w.qty) }, dateField()], 'Finish', 'The order is done.'), true),
       w.status === 'O' && can('work.cancel') && act('Cancel order', () => ask(`Cancel work order ${id}?`, 'Nothing has been taken out of stock for it.', 'Cancel the order', `/work-orders/${id}/cancel`, () => { say('The order was cancelled.'); render(); }))],
-    groups: [[['Item', to(`items/${w.itemid}`, `${w.sku} ${w.name}`)], ['Quantity', qty(w.qty)], ['Made', qty(w.doneqty)]], [['Due', late(w.date, ['O', 'I'].includes(w.status) && w.date < me.today)], ['Cost of parts', money(w.cost)]]],
-    tabs: [['Parts', table(w.parts, [['Item', 'sku'], ['Name', 'name', 'wide'], ['Needed', 'need', 'qty'],
+    groups: [[['Item', to(`items/${w.itemid}`, `${w.sku} ${w.name}`)], ['Quantity', `${qty(w.qty)} ${w.unit}`], ['Made', `${qty(w.doneqty)} ${w.unit}`]], [['Due', late(w.date, ['O', 'I'].includes(w.status) && w.date < me.today)], ['Cost of parts', money(w.cost)]]],
+    tabs: [['Parts', subTable(w.parts, [['Item', 'sku'], ['Name', 'name', 'wide'], ['Needed', 'need', 'qty'], ['Unit', 'unit'],
       ['In stock', (p) => (w.status === 'O' && p.onhand < p.need ? h('span', { class: 'late' }, `${qty(p.onhand)} short`) : p.onhand), 'qty']], { link: (p) => `#/items/${p.itemid}` })]],
   });
 };
@@ -415,7 +435,7 @@ pages['entries/one'] = async ([id]) => {
       save: async (v) => { const made = await post(`/entries/${id}/reverse`, v); say(`Entry ${made.id} reverses entry ${id}.`); go(`#/entries/${made.id}`); },
     })),
     groups: [[['Date', e.date], ['Description', e.descr]], [['Posted by', e.postedby], e.reverses && ['Reverses', to(`entries/${e.reverses}`, e.reverses)], e.reversedby && ['Reversed by', to(`entries/${e.reversedby}`, e.reversedby)]]],
-    tabs: [['Lines', table(e.lines, [['Account', 'acctno', 'id'], ['Name', 'name', 'wide'], ['Debit', side(1), 'money'], ['Credit', side(-1), 'money']], {
+    tabs: [['Lines', subTable(e.lines, [['Account', 'acctno', 'id'], ['Name', 'name', 'wide'], ['Debit', side(1), 'money'], ['Credit', side(-1), 'money']], {
       link: (l) => `#/entries?${only('account', l.acctno, `${l.acctno} ${l.name}`)}`, foot: !isHidden(e.total) && h('tr', {}, h('td', { colspan: 2 }, 'Total'), h('td', { class: 'num' }, money(e.total)), h('td', { class: 'num' }, money(e.total))),
     })]],
   });
@@ -471,7 +491,7 @@ pages.settings = async () => {
   const o = { kind: 'Company settings', heading: s.name || 'This company', foot };
   if (!can('settings.change')) {
     const known = fields.map((f) => [f.label, String(s[f.name])]);
-    sheet('Company settings', { ...o, groups: [known.slice(0, 8), known.slice(8)], tabs: [['Accounts Keel posts to', table(s.accounts, [['For', 'name', 'wide'], ['Account', 'acctno', 'id'], ['Name', 'acctname', 'wide']])]] });
+    sheet('Company settings', { ...o, groups: [known.slice(0, 8), known.slice(8)], tabs: [['Accounts Keel posts to', subTable(s.accounts, [['For', 'name', 'wide'], ['Account', 'acctno', 'id'], ['Name', 'acctname', 'wide']])]] });
     return;
   }
   const inputs = s.accounts.map((a) => pick('account', { id: a.acctno, text: String(a.acctno) }, { label: a.name, onpick: (row) => { inputs[s.accounts.indexOf(a)].about.textContent = row.name; } }));

@@ -57,7 +57,9 @@ CREATE OR REPLACE VIEW &LIB.KLFIELDS (KIND, RECID, SEQ, FIELD, VAL, NEEDS) AS
     (4, 'type', CAST(CASE R.ITEMTYPE WHEN 'B' THEN 'Bought' WHEN 'M' THEN 'Made here' END AS VARCHAR(60)), ''),
     (5, 'price', CAST(VARCHAR(R.PRICE) AS VARCHAR(60)), 'money.price'),
     (6, 'reorder', CAST(VARCHAR(R.REORDER) AS VARCHAR(60)), ''),
-    (7, 'active', CAST(R.ACTIVE AS VARCHAR(60)), '')) AS X (SEQ, FIELD, VAL, NEEDS)
+    (7, 'sellunit', CAST(R.SELLUNIT AS VARCHAR(60)), ''),
+    (8, 'buyunit', CAST(R.BUYUNIT AS VARCHAR(60)), ''),
+    (9, 'active', CAST(R.ACTIVE AS VARCHAR(60)), '')) AS X (SEQ, FIELD, VAL, NEEDS)
   UNION ALL
   SELECT 'accounts', R.ACCTNO, X.SEQ, X.FIELD, X.VAL, X.NEEDS FROM &LIB.KLACCT R CROSS JOIN LATERAL (VALUES
     (1, 'name', CAST(R.NAME AS VARCHAR(60)), ''),
@@ -85,7 +87,8 @@ CREATE OR REPLACE VIEW &LIB.KLLOGV (ID, KIND, RECID, FIELD, LABEL, ABOUT, WAS, N
   SELECT ID, KIND, RECID, FIELD,
          CASE FIELD
            WHEN 'added' THEN 'Added' WHEN 'archived' THEN 'Archived' WHEN 'restored' THEN 'Brought back'
-           WHEN 'parts' THEN 'Parts list changed'
+           WHEN 'parts' THEN 'Parts list changed' WHEN 'units' THEN 'Conversions changed'
+           WHEN 'sellunit' THEN 'Sold in' WHEN 'buyunit' THEN 'Bought in'
            WHEN 'postcode' THEN 'Postal code' WHEN 'region' THEN 'State' WHEN 'creditlim' THEN 'Credit limit'
            WHEN 'taxrate' THEN 'Tax rate' WHEN 'terms' THEN 'Days to pay' WHEN 'sku' THEN 'Item code'
            WHEN 'reorder' THEN 'Reorder at' WHEN 'ref' THEN 'Their number' WHEN 'done' THEN 'Quantity made'
@@ -119,7 +122,7 @@ CREATE OR REPLACE VIEW &LIB.KLFEED (TYPE, ID, KIND, RECID, WHOBY, NAME, WROTE, B
   UNION ALL
   SELECT 'C', L.ID, L.KIND, L.RECID, L.WHOBY, COALESCE(U.NAME, L.WHOBY), L.LOGGED, CAST('' AS VARCHAR(6000) CCSID 1208), '',
          CASE WHEN L.ABOUT = '' THEN L.LABEL ELSE L.ABOUT CONCAT ' ' CONCAT LOWER(L.LABEL) END CONCAT
-         CASE WHEN L.FIELD IN ('added', 'archived', 'restored', 'parts') THEN ''
+         CASE WHEN L.FIELD IN ('added', 'archived', 'restored', 'parts', 'units') THEN ''
               WHEN L.FIELD IN ('shipment', 'receipt', 'invoice', 'bill', 'reversal', 'credit', 'credited', 'amount', 'payment')
                 THEN CASE WHEN L.NOW = '' THEN '' ELSE ': ' CONCAT L.NOW END
               ELSE ': ' CONCAT CASE L.WAS WHEN '' THEN 'blank' ELSE L.WAS END CONCAT ' -> '

@@ -44,7 +44,8 @@ const HIDE = {
 const NUMBERS = new Set(`id custid vendid itemid orderid shipid rcptid poid invoiceid billid entryid
   creditlim taxrate terms price reorder onhand value cost qty shipped received total freight goods tax
   paid amount acctno balance need doneqty reverses reversedby notdue to30 to60 over60 count
-  sum late invdays credited owed refund userid roleid seq invid leftqty`.split(/\s+/));
+  sum late invdays credited owed refund userid roleid seq invid leftqty
+  factor unitqty stockqty num den leftstock`.split(/\s+/));
 
 function tidy(row) {
   const out = {};
@@ -264,9 +265,76 @@ partners('/customers', 'customer', 'KLCUST', 'CREDITLIM, TAXRATE',
   { creditlim: number(9, 2), taxrate: number(2, 3) }, 'cust.save', HIDE.customer);
 partners('/vendors', 'vendor', 'KLVEND', 'TERMS', { terms: number(3, 0, { default: 30 }) }, 'vend.save', {});
 
+// ---- Units of measure -------------------------------------------
+
+// Only those who may see items have any use for them
+const UNIT = 'SELECT ID, CODE, NAME, KIND, FACTOR, ACTIVE, CHANGEDBY, CHAR(CHANGED) AS CHANGED FROM KLUNIT';
+const UNIT_KINDS = 'C=count, W=weight, L=length, A=area, V=volume, T=time, P=pack';
+const getUnit = (id) => readOne(`${UNIT} WHERE ID = ?`, [id], 'unit');
+route('GET', '/units', 'List units of measure. Those of one kind convert by themselves. What is in a pack is set for each item', {
+  needs: 'items.see', query: { search: 'Part of the code or name', kind: UNIT_KINDS, ...ARCHIVED },
+}, ({ query }) => {
+  const only = where([`(${has('CODE')} OR ${has('NAME')})`, like(query.search)], ['KIND = ?', query.kind], current('ACTIVE', query));
+  return read(`${UNIT} ${only.sql} ORDER BY LOCATE(KIND, 'CWLAVTP'), FACTOR, CODE LIMIT ${MOST}`, only.params);
+});
+route('GET', '/units/:id', 'One unit of measure', { needs: 'items.see' }, ({ params }) => getUnit(+params.id));
+savable('/units', 'a unit of measure', 'unit.save', {
+  code: text(6, { about: 'Such as DOZ' }), name: text(30), kind: text(1, { of: ['C', 'W', 'L', 'A', 'V', 'T', 'P'], default: 'P', about: UNIT_KINDS }),
+  factor: number(7, 10, { about: 'Its size: how many it counts, or how many grams, millimeters, square centimeters, milliliters or minutes it is. 0 for a pack' }), active: text(1, YES_NO),
+}, getUnit, { right: 'units' });
+archivable('/units', 'a unit of measure', 'units', 'units', getUnit);
+
+// One of a unit is stockqty of the item's own. Num and den are the same
+// without rounding: the quantity times num, divided by den
+const USABLE = `SELECT N.ITEMID, N.UNIT, N.NAME, DEC(ROUND(DECFLOAT(N.NUM) / N.DEN, 6), 21, 6) AS STOCKQTY, N.NUM, N.DEN, N.HOW, I.UNIT AS STOCKUNIT
+  FROM KLITEMUN N JOIN KLITEM I ON I.ID = N.ITEMID`;
+const IN_ORDER = "ORDER BY N.ITEMID, LOCATE(N.HOW, 'SOK'), DECFLOAT(N.NUM) / N.DEN, N.UNIT";
+
+async function getItemUnits(id) {
+  const { sku, unit } = await readOne('SELECT ID, SKU, UNIT FROM KLITEM WHERE ID = ?', [id], 'item');
+  return {
+    id, sku, unit,
+    lines: await read(`SELECT X.UNIT, U.NAME, X.UNITQTY, X.STOCKQTY FROM KLITUNIT X JOIN KLUNIT U ON U.CODE = X.UNIT
+      WHERE X.ITEMID = ? AND X.ACTIVE = 'Y' ORDER BY DECFLOAT(X.STOCKQTY) / X.UNITQTY, X.UNIT`, [id]),
+    usable: (await read(`${USABLE} WHERE N.ITEMID = ? ${IN_ORDER}`, [id])).map(({ itemid, stockunit, ...one }) => one),
+  };
+}
+route('GET', '/items/:id/units', 'Every unit an item can be ordered and counted in, and what one of it is in the unit the item is kept in. Lines are the item\'s own conversions',
+  { needs: 'items.see' }, ({ params }) => getItemUnits(+params.id));
+route('PUT', '/items/:id/units', 'Replace an item\'s own conversions. Orders already saved keep the conversion they had', {
+  needs: 'items.change', body: { lines: lines({
+    unit: text(6, { about: 'Such as BOX' }), unitqty: number(9, 4, { default: 1, about: 'This many of it, 1 if left out' }), stockqty: number(9, 4, { about: 'is this many of the unit the item is kept in' }),
+  }) },
+}, async ({ user, params, body }) => {
+  await change(user, 'itun.save', { id: +params.id, lines: body.lines.map((l) => ({ code: l.unit, qty: l.unitqty, amount: l.stockqty })) });
+  return getItemUnits(+params.id);
+});
+route('GET', '/units/usable', 'The same units for several items at once', {
+  needs: 'items.see', longest: 500, query: { items: 'Up to 40 item ids, with a comma between' },
+}, ({ query }) => {
+  const ids = (query.items || '').split(',');
+  if (ids.length > 40 || !ids.every((id) => /^\d{1,9}$/.test(id))) throw new Problem(422, 'items must be up to 40 item ids, with a comma between.', 'items');
+  return read(`${USABLE} WHERE N.ITEMID IN (${ids.map(() => '?').join(', ')}) ${IN_ORDER}`, ids.map(Number));
+});
+route('GET', '/items/:id/convert', 'What a quantity of an item is in another unit', {
+  needs: 'items.see', query: { qty: 'How many', from: 'The unit they are in, the item\'s own if left out', to: 'The unit wanted, the item\'s own if left out' },
+}, async ({ params, query }) => {
+  const { qty } = check({ qty: number(10, 4, { required: true }) }, { qty: query.qty });
+  const { sku, unit, usable } = await getItemUnits(+params.id);
+  const [from, to] = ['from', 'to'].map((name) => {
+    const code = (query[name] || unit).trim().toUpperCase();
+    const one = usable.find((u) => u.unit === code);
+    if (!one) throw new Problem(422, `${sku} can't be counted in ${code}. It can be in ${usable.map((u) => u.unit).join(', ')}.`, name);
+    return one;
+  });
+  const [row] = await read('SELECT DEC(ROUND(DECFLOAT(CAST(? AS VARCHAR(40))) * DECFLOAT(CAST(? AS VARCHAR(40))) * DECFLOAT(CAST(? AS VARCHAR(40))) / (DECFLOAT(CAST(? AS VARCHAR(40))) * DECFLOAT(CAST(? AS VARCHAR(40)))), 6), 27, 6) AS STOCKQTY FROM SYSIBM.SYSDUMMY1',
+    [qty, from.num, to.den, from.den, to.num].map(String));
+  return { id: +params.id, sku, qty, from: from.unit, result: row.stockqty, to: to.unit };
+});
+
 // ---- Items, stock and parts -------------------------------------
 
-const ITEM = `SELECT I.ID, I.SKU, I.NAME, I.UNIT, I.ITEMTYPE AS TYPE, I.PRICE, I.REORDER, I.ACTIVE,
+const ITEM = `SELECT I.ID, I.SKU, I.NAME, I.UNIT, I.SELLUNIT, I.BUYUNIT, I.ITEMTYPE AS TYPE, I.PRICE, I.REORDER, I.ACTIVE,
     COALESCE(K.ONHAND, 0) AS ONHAND, COALESCE(K.VALUE, 0) AS VALUE,
     CASE WHEN K.ONHAND > 0 THEN DEC(ROUND(K.VALUE / K.ONHAND, 4), 13, 4) ELSE 0 END AS COST,
     I.CHANGEDBY, CHAR(I.CHANGED) AS CHANGED
@@ -284,7 +352,9 @@ route('GET', '/items', 'List items, with what is in stock', {
 });
 route('GET', '/items/:id', 'One item', { needs: 'items.see', hide: HIDE.item }, ({ params }) => getItem(+params.id));
 savable('/items', 'an item', 'item.save', {
-  sku: text(20), name: text(40), unit: text(6, { default: 'EA' }), type: text(1, { of: ['B', 'M'], default: 'B', about: 'B=bought, M=made here' }),
+  sku: text(20), name: text(40), unit: text(6, { default: 'EA', about: 'What stock, price and cost are kept in, such as EA. See units' }),
+  sellunit: text(6, { about: 'What it is usually sold in, if that differs' }), buyunit: text(6, { about: 'What it is usually bought in, if that differs' }),
+  type: text(1, { of: ['B', 'M'], default: 'B', about: 'B=bought, M=made here' }),
   price: number(9, 2), reorder: number(10, 3), active: text(1, YES_NO),
 }, getItem, { right: 'items', hide: HIDE.item });
 archivable('/items', 'an item', 'items', 'items', getItem, HIDE.item);
@@ -300,7 +370,7 @@ archivable('/movements', 'a stock movement', 'moves', 'items', (id) => readOne(`
 
 route('POST', '/items/:id/stock', 'Receive goods without an order (kind R), or adjust stock up or down (kind A)', {
   needs: 'items.stock', hide: HIDE.item, body: {
-    kind: text(1, { of: ['R', 'A'], required: true }), qty: number(10, 3), unitcost: number(9, 4),
+    kind: text(1, { of: ['R', 'A'], required: true }), qty: number(10, 3), unit: text(6), unitcost: number(9, 4),
     date: date({ required: true }), ref: text(20),
   },
 }, async ({ user, params, body }) => {
@@ -309,15 +379,15 @@ route('POST', '/items/:id/stock', 'Receive goods without an order (kind R), or a
 });
 
 const getParts = (id) => read(
-  `SELECT P.ID AS ITEMID, P.SKU, P.NAME, B.QTY, COALESCE(K.ONHAND, 0) AS ONHAND
+  `SELECT P.ID AS ITEMID, P.SKU, P.NAME, B.QTY, B.UNIT, P.UNIT AS STOCKUNIT, COALESCE(K.ONHAND, 0) AS ONHAND
      FROM KLBOM B JOIN KLITEM P ON P.ID = B.PARTID
      LEFT JOIN KLSTOCK K ON K.ITEMID = P.ID
     WHERE B.ITEMID = ? AND B.ACTIVE = 'Y' ORDER BY P.SKU`, [id]);
 route('GET', '/items/:id/parts', 'What one of an item is made of', { needs: 'items.see' }, ({ params }) => getParts(+params.id));
 route('PUT', '/items/:id/parts', 'Replace an item\'s parts list', {
-  needs: 'items.parts', body: { lines: lines({ sku: text(20), qty: number(7, 4) }) },
+  needs: 'items.parts', body: { lines: lines({ sku: text(20), qty: number(7, 4), unit: text(6) }) },
 }, async ({ user, params, body }) => {
-  await change(user, 'bom.save', { id: +params.id, lines: body.lines.map((l) => ({ code: l.sku, qty: l.qty })) });
+  await change(user, 'bom.save', { id: +params.id, lines: body.lines.map((l) => ({ code: l.sku, qty: l.qty, unit: l.unit })) });
   return getParts(+params.id);
 });
 
@@ -334,13 +404,13 @@ const ORDER = `SELECT O.ID, O.CUSTID, C.NAME AS CUSTNAME, CHAR(O.ORDERDATE, ISO)
 async function getOrder(id) {
   const order = await readOne(`${ORDER} WHERE O.ID = ?`, [id], 'order');
   order.lines = await read(
-    `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.PRICE, L.SHIPPED
+    `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.UNIT, L.PRICE, L.SHIPPED
        FROM KLORDLN L JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE L.ORDERID = ? AND L.ACTIVE = 'Y' ORDER BY L.LINENO`, [id]);
   return order;
 }
 
-const asLines = (list, price) => list.map((l) => ({ code: l.sku, qty: l.qty, amount: l[price] }));
+const asLines = (list, price) => list.map((l) => ({ code: l.sku, qty: l.qty, unit: l.unit, amount: l[price] }));
 
 route('GET', '/orders', 'List sales orders, newest first', {
   needs: 'orders.see', hide: HIDE.sale,
@@ -353,7 +423,7 @@ route('GET', '/orders/:id', 'One sales order and its lines', { needs: 'orders.se
 
 const ORDER_BODY = {
   custid: number(9), date: date({ required: true }), ref: text(20),
-  lines: lines({ sku: text(20), qty: number(10, 3), price: number(9, 2) }),
+  lines: lines({ sku: text(20), qty: number(10, 3), unit: text(6), price: number(9, 2) }),
 };
 const orderBody = (body) => ({
   party: body.custid, date: body.date, ref: body.ref, changed: body.changed, lines: asLines(body.lines, 'price'),
@@ -383,7 +453,7 @@ route('GET', '/orders/:id/picking', 'Picking list: what is left to ship of an op
     return {
       id, custid, custname, date: day, ref,
       lines: await read(
-        `SELECT L.ITEMID, I.SKU, I.NAME, I.UNIT, L.QTY - L.SHIPPED AS LEFTQTY, COALESCE(K.ONHAND, 0) AS ONHAND
+        `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY - L.SHIPPED AS LEFTQTY, L.UNIT, DEC(ROUND(DECFLOAT(L.QTY - L.SHIPPED) * L.NUM / L.DEN, 3), 15, 3) AS LEFTSTOCK, I.UNIT AS STOCKUNIT, COALESCE(K.ONHAND, 0) AS ONHAND
            FROM KLORDLN L JOIN KLITEM I ON I.ID = L.ITEMID LEFT JOIN KLSTOCK K ON K.ITEMID = I.ID
           WHERE L.ORDERID = ? AND L.ACTIVE = 'Y' AND L.QTY > L.SHIPPED ORDER BY L.LINENO`, [id]),
     };
@@ -397,7 +467,7 @@ const SHIP = `SELECT S.ID, S.ORDERID, C.ID AS CUSTID, C.NAME AS CUSTNAME, CHAR(S
 async function getShipment(id) {
   const ship = await readOne(`${SHIP} WHERE S.ID = ?`, [id], 'shipment');
   ship.lines = await read(
-    `SELECT L.ITEMID, I.SKU, I.NAME, N.QTY, L.PRICE
+    `SELECT L.ITEMID, I.SKU, I.NAME, N.QTY, L.UNIT, L.PRICE
        FROM KLSHIPLN N JOIN KLORDLN L ON L.ORDERID = N.ORDERID AND L.LINENO = N.LINENO
        JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE N.SHIPID = ? ORDER BY N.LINENO`, [id]);
@@ -495,7 +565,7 @@ const PO = `SELECT O.ID, O.VENDID, C.NAME AS VENDNAME, CHAR(O.ORDERDATE, ISO) AS
 async function getPo(id) {
   const po = await readOne(`${PO} WHERE O.ID = ?`, [id], 'purchase order');
   po.lines = await read(
-    `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.COST, L.RECEIVED
+    `SELECT L.ITEMID, I.SKU, I.NAME, L.QTY, L.UNIT, L.COST, L.RECEIVED
        FROM KLPOLN L JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE L.POID = ? AND L.ACTIVE = 'Y' ORDER BY L.LINENO`, [id]);
   return po;
@@ -512,7 +582,7 @@ route('GET', '/purchase-orders/:id', 'One purchase order and its lines', { needs
 
 const PO_BODY = {
   vendid: number(9), date: date({ required: true }), ref: text(20),
-  lines: lines({ sku: text(20), qty: number(10, 3), cost: number(7, 4) }),
+  lines: lines({ sku: text(20), qty: number(10, 3), unit: text(6), cost: number(7, 4) }),
 };
 const poBody = (body) => ({
   party: body.vendid, date: body.date, ref: body.ref, changed: body.changed, lines: asLines(body.lines, 'cost'),
@@ -540,7 +610,7 @@ const RECEIPT = `SELECT R.ID, R.POID, C.ID AS VENDID, C.NAME AS VENDNAME, CHAR(R
 async function getReceipt(id) {
   const receipt = await readOne(`${RECEIPT} WHERE R.ID = ?`, [id], 'receipt');
   receipt.lines = await read(
-    `SELECT L.ITEMID, I.SKU, I.NAME, N.QTY, L.COST
+    `SELECT L.ITEMID, I.SKU, I.NAME, N.QTY, L.UNIT, L.COST
        FROM KLRCPTLN N JOIN KLPOLN L ON L.POID = N.POID AND L.LINENO = N.LINENO
        JOIN KLITEM I ON I.ID = L.ITEMID
       WHERE N.RCPTID = ? ORDER BY N.LINENO`, [id]);
@@ -595,14 +665,14 @@ route('GET', '/payables', 'What we owe each vendor, by days late', { needs: 'bil
 
 // ---- Work orders ------------------------------------------------
 
-const WORK = `SELECT W.ID, W.ITEMID, I.SKU, I.NAME, W.QTY, CHAR(W.DUEDATE, ISO) AS DATE, W.STATUS, W.DONEQTY, W.COST,
+const WORK = `SELECT W.ID, W.ITEMID, I.SKU, I.NAME, W.QTY, I.UNIT, CHAR(W.DUEDATE, ISO) AS DATE, W.STATUS, W.DONEQTY, W.COST,
     W.ACTIVE, W.CHANGEDBY, CHAR(W.CHANGED) AS CHANGED
   FROM KLWORK W JOIN KLITEM I ON I.ID = W.ITEMID`;
 
 async function getWork(id) {
   const work = await readOne(`${WORK} WHERE W.ID = ?`, [id], 'work order');
   work.parts = await read(
-    `SELECT P.ID AS ITEMID, P.SKU, P.NAME, T.NEED, COALESCE(K.ONHAND, 0) AS ONHAND
+    `SELECT P.ID AS ITEMID, P.SKU, P.NAME, T.NEED, P.UNIT, COALESCE(K.ONHAND, 0) AS ONHAND
        FROM KLWORKPT T JOIN KLITEM P ON P.ID = T.PARTID
        LEFT JOIN KLSTOCK K ON K.ITEMID = P.ID
       WHERE T.WORKID = ? ORDER BY P.SKU`, [id]);
@@ -614,7 +684,7 @@ route('GET', '/work-orders', 'List work orders, newest first', {
 }, ({ query }) => read(`${WORK} ${where(current('W.ACTIVE', query), ['W.STATUS IN (\'O\', \'I\')', query.todo === 'Y']).sql} ORDER BY W.ID DESC LIMIT ${MOST}`));
 route('GET', '/work-orders/:id', 'One work order and its parts', { needs: 'work.see', hide: HIDE.work }, ({ params }) => getWork(+params.id));
 route('POST', '/work-orders', 'Add a work order. Date is when it is due', {
-  needs: 'work.add', hide: HIDE.work, made: true, body: { sku: text(20), qty: number(10, 3), date: date({ required: true }) },
+  needs: 'work.add', hide: HIDE.work, made: true, body: { sku: text(20), qty: number(10, 3), unit: text(6), date: date({ required: true }) },
 }, async ({ user, body }) => getWork((await change(user, 'work.add', body)).id));
 for (const [name, about, fields] of [
   ['issue', 'Take all the parts out of stock, or none if any is short', { date: date({ required: true }) }],
@@ -802,12 +872,14 @@ const LISTS = {
     fields: { id: 'number', ...CONTACT_WORDS, terms: 'number' } },
   items: { needs: 'items.see', hide: HIDE.item, sort: 'sku',
     sql: `SELECT T.*, CASE WHEN Z.ITEMID IS NULL THEN 'N' ELSE 'Y' END AS STOCKED FROM (${ITEM}) T LEFT JOIN KLSTOCK Z ON Z.ITEMID = T.ID`,
-    fields: { id: 'number', ...words('sku name unit type active changedby'), ...numbers('price reorder onhand cost'), value: sum,
+    fields: { id: 'number', ...words('sku name unit sellunit buyunit type active changedby'), ...numbers('price reorder onhand cost'), value: sum,
       what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" }, low: { ...flag("X.ACTIVE = 'Y' AND X.STOCKED = 'Y' AND X.ONHAND <= X.REORDER"), show: true } } },
+  units: { needs: 'items.see', sort: 'code', sql: UNIT, fields: { id: 'number', ...words('code name kind active changedby'), factor: 'number',
+    what: { type: 'text', sql: "X.CODE CONCAT ' ' CONCAT X.NAME" } } },
   movements: { needs: 'items.see', hide: HIDE.item, sort: '-date',
-    sql: `SELECT M.ID, M.ITEMID, I.SKU, I.NAME, CHAR(M.MOVEDATE, ISO) AS DATE, M.KIND, M.QTY, M.VALUE, M.REF, COALESCE(M.ENTRYID, 0) AS ENTRYID, M.ACTIVE, M.MOVEDBY
+    sql: `SELECT M.ID, M.ITEMID, I.SKU, I.NAME, CHAR(M.MOVEDATE, ISO) AS DATE, M.KIND, M.QTY, I.UNIT, M.VALUE, M.REF, COALESCE(M.ENTRYID, 0) AS ENTRYID, M.ACTIVE, M.MOVEDBY
       FROM KLMOVE M JOIN KLITEM I ON I.ID = M.ITEMID`,
-    fields: { ...numbers('id itemid entryid'), ...words('sku name kind ref active movedby'), date: 'date', qty: sum, value: sum, what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" } } },
+    fields: { ...numbers('id itemid entryid'), ...words('sku name unit kind ref active movedby'), date: 'date', qty: sum, value: sum, what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" } } },
   orders: { needs: 'orders.see', hide: HIDE.sale, sort: '-id', sql: ORDER,
     fields: { ...numbers('id custid'), ...words('custname ref status active changedby'), date: 'date', total: sum } },
   shipments: { needs: 'shipments.see', hide: HIDE.sale, sort: '-id', sql: SHIP,
@@ -822,7 +894,7 @@ const LISTS = {
   bills: { needs: 'bills.see', hide: HIDE.buy, sort: '-id', sql: BILL,
     fields: { ...numbers('id vendid rcptid poid entryid late'), ...words('vendname ref active postedby'), date: 'date', due: 'date', goods: sum, freight: sum, total: sum, paid: sum, owed: sum, unpaid: flag('X.OWED > 0') } },
   'work-orders': { needs: 'work.see', hide: HIDE.work, sort: '-id', sql: WORK,
-    fields: { ...numbers('id itemid'), ...words('sku name status active changedby'), date: 'date', qty: sum, doneqty: sum, cost: sum,
+    fields: { ...numbers('id itemid'), ...words('sku name unit status active changedby'), date: 'date', qty: sum, doneqty: sum, cost: sum,
       what: { type: 'text', sql: "X.SKU CONCAT ' ' CONCAT X.NAME" }, late: flag("X.STATUS IN ('O', 'I') AND X.DATE < CHAR(CURRENT DATE, ISO)") } },
   accounts: { needs: 'accounts.see', key: 'acctno', sort: 'acctno', sql: ACCOUNT,
     fields: { acctno: 'number', ...words('name type active changedby'), what: { type: 'text', sql: "CHAR(X.ACCTNO) CONCAT ' ' CONCAT X.NAME" } } },
@@ -950,11 +1022,11 @@ route('POST', '/inbox/seen', 'Mark one of them as seen, or all of them', { needs
 // What the fields mean, where the name alone doesn't say
 const ABOUT = {
   creditlim: 'Credit limit. 0 means no credit', taxrate: 'Sales tax, in percent', terms: 'Days we have to pay a bill',
-  region: 'State or region', active: 'Y or N', unit: 'Such as EA', reorder: 'Low when stock is at or under this',
+  region: 'State or region', active: 'Y or N', unit: 'The unit qty is in, such as BOX: any the item converts to. The item\'s own if left out', reorder: 'Low when stock is at or under this',
   custid: 'Customer id', vendid: 'Vendor id', sku: 'Item code, such as LAMP-DESK', ref: 'Their number, or another reference',
   changed: 'As it was read', acctno: 'Account number, 1000 to 9999', descr: 'What it is for',
-  goods: 'What the bill charges for goods, without freight', price: 'Price of each', cost: 'Cost of each',
-  unitcost: 'Cost of each, when adding. The average if left out',
+  goods: 'What the bill charges for goods, without freight', price: 'Price of one, in the unit of the line or item', cost: 'Cost of one, in the unit of the line or item',
+  unitcost: 'Cost of one, in the unit given, when adding. The average if left out',
   kind: 'R=received without an order, A=adjusted. A quantity below 0 takes away',
 };
 const describeField = (name, f) => f.about || ABOUT[name];

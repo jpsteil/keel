@@ -129,7 +129,7 @@ export const can = (rights) => !rights || rights.split(' ').every((right) => me 
 export const SEES = {
   customers: 'customers.see', orders: 'orders.see', shipments: 'shipments.see', invoices: 'invoices.see', receivables: 'invoices.see money.credit',
   vendors: 'vendors.see', 'purchase-orders': 'pos.see', receipts: 'receipts.see', bills: 'bills.see', payables: 'bills.see money.cost',
-  items: 'items.see', movements: 'items.see', 'work-orders': 'work.see', accounts: 'accounts.see', entries: 'entries.see', balances: 'accounts.see money.books',
+  items: 'items.see', units: 'items.see', movements: 'items.see', 'work-orders': 'work.see', accounts: 'accounts.see', entries: 'entries.see', balances: 'accounts.see money.books',
   users: 'admin', roles: 'admin', 'all-tokens': 'admin', settings: 'settings.see',
 };
 export const mayOpen = (to) => !to.startsWith('#/') || can(SEES[to.split(/[/?]/)[1]]);
@@ -178,8 +178,10 @@ export function field(f, value) {
   if (f.type === 'choice') {
     input = h('select', { name: f.name }, Object.entries(f.options).map(([v, text]) => h('option', { value: v, selected: v === value }, text)));
   } else if (f.type === 'pick') {
-    const picker = pick(f.from, value || null, { name: f.name });
+    const picker = pick(f.from, value || null, { name: f.name, onpick: f.onpick });
     input = picker;
+  } else if (f.type === 'unit') {
+    input = unitSelect(value, { name: f.name, blank: f.blank, waits: f.waits, itemid: f.itemid });
   } else if (f.type === 'ticks') {
     // Options are { value, label, about, group }
     let group = '';
@@ -210,7 +212,7 @@ export function showProblem(form, error) {
   if (!error || !error.field) return;
   const line = /^line(\d+)$/.exec(error.field);
   const row = line && [...form.querySelectorAll('tr[data-used]')][line[1] - 1];
-  const input = row ? row.querySelector('input') : form.querySelector(`[name="${CSS.escape(error.field)}"]`);
+  const input = row ? row.querySelector('input, select') : form.querySelector(`[name="${CSS.escape(error.field)}"]`);
   if (row) row.classList.add('bad');
   if (input) {
     // It may be on a tab that isn't showing
@@ -333,31 +335,132 @@ export function pick(from, chosen, { name, onpick = () => {}, label } = {}) {
   return wrap;
 }
 
+// The units items can be counted in, by item id: [{ unit, name, stockqty,
+// num, den, stockunit }], its own first
+export async function unitsOf(ids) {
+  const all = [...new Set(ids)];
+  const out = new Map(all.map((id) => [id, []]));
+  for (let i = 0; i < all.length; i += 40) for (const row of await get('/units/usable', { items: all.slice(i, i + 40).join(',') })) out.get(row.itemid).push(row);
+  return out;
+}
+export const unitText = (u) => (u.how === 'S' ? u.unit : `${u.unit} (${Number(u.stockqty.toFixed(4)) || u.stockqty} ${u.stockunit})`);
+
+// A dropdown of units: those of one item, its own first, or all there are.
+// Blank is the text for none. Waits is for when the item isn't known yet
+export function unitSelect(value, { name, label, blank, waits, itemid, except, onpick } = {}) {
+  const option = (code, text) => h('option', { value: code }, text);
+  let units = [];
+  let turn = 0;
+  const node = h('select', { name, 'aria-label': label, onchange: () => onpick?.(units.find((u) => u.code === node.value)) });
+  const fill = (wanted) => {
+    const has = !wanted || units.some((u) => u.code === wanted);
+    node.replaceChildren(...[blank !== undefined && option('', blank), !has && option(wanted, wanted), ...units.map((u) => option(u.code, u.text))].filter(Boolean));
+    node.value = wanted || (blank !== undefined ? '' : units[0]?.code ?? '');
+  };
+  // For another item, or for none yet
+  node.offer = async (id, wanted = '') => {
+    const mine = (turn += 1);
+    units = [];
+    fill(wanted);
+    if (!id && waits) return;
+    let found;
+    try {
+      found = id ? (await unitsOf([id])).get(id).map((u) => ({ code: u.unit, name: u.name, text: u.how === 'S' ? `${u.unit} – ${u.name}` : `${unitText(u)} – ${u.name}` }))
+        : (await get('/units')).filter((u) => u.code !== except).map((u) => ({ code: u.code, name: u.name, text: `${u.code} – ${u.name}` }));
+    } catch { return; }
+    if (mine !== turn) return;
+    units = found;
+    // It may have been chosen or cleared while the list was on its way
+    fill(node.value);
+  };
+  node.offer(itemid, value);
+  return node;
+}
+
 // Lines of an order, entry or parts list. Columns are
-// { name, label, from (a picker) or number, fill(row, set) }
+// { name, label, from (a picker), unit (any unit) or number, fill(row, set) }, or for the
+// unit of the item { name, label, units: what it is at first(row), price:
+// the column that goes along with it, places: its decimals }
 export function lineEditor(columns, rows, { total, least = 3 } = {}) {
   const body = h('tbody');
   const sum = h('td', { class: 'num' });
   const read = () => [...body.children].map((tr) => {
     const values = Object.fromEntries(columns.map((c) => [c.name, tr.inputs[c.name].value.trim()]));
-    const used = Object.values(values).some((v) => v !== '');
+    // A unit alone is nothing yet
+    const used = columns.some((c) => !c.units && values[c.name] !== '');
     if (used) tr.dataset.used = ''; else delete tr.dataset.used;
     return used ? values : null;
   }).filter(Boolean);
   const change = () => { if (total) sum.textContent = total(read()); };
 
+  const unitColumn = columns.find((c) => c.units);
+  // What one of a unit costs, from what one of another did. Own is the
+  // item's usual price, for when it still is that
+  const priceIn = (price, was, now, own) => {
+    // Halves go up, as on IBM i, also when they come out a hair under
+    const round = (n) => Number((n * (1 + 1e-12)).toFixed(unitColumn.places));
+    const at = (u) => own * u.num / u.den;
+    return String(own !== undefined && round(at(was)) === Number(price) ? round(at(now)) : round(price * was.den / was.num * now.num / now.den));
+  };
+
   function add(values = {}) {
     const inputs = {};
+    let usable = [];
+    let unit = null;
+    let own;
+    let turn = 0;
+    // Show the units of an item. Wanted is the one to start with
+    const offer = (list, wanted) => {
+      usable = list;
+      unit = list.find((u) => u.unit === wanted) || list[0];
+      inputs[unitColumn.name].replaceChildren(...list.map((u) => h('option', { value: u.unit, selected: u === unit }, unitText(u))));
+      inputs[unitColumn.name].value = unit.unit;
+    };
+    const picked = async (row) => {
+      if (!unitColumn) return;
+      const mine = (turn += 1);
+      const before = unit;
+      let list;
+      try { list = (await unitsOf([row.id])).get(row.id); } catch { return; }
+      if (mine !== turn || !list.length) return;
+      offer(list, unitColumn.units(row));
+      own = row[unitColumn.price];
+      const input = inputs[unitColumn.price];
+      // The price just filled in is for the item's own unit
+      if (input && !before && own !== undefined && Number(input.value) === own) { input.value = priceIn(own, list[0], unit, own); change(); }
+    };
     const about = h('td', { class: 'wide muted' }, values.name || '');
     const set = (name, value) => { if (!inputs[name].value) inputs[name].value = value; };
     const cells = columns.map((c) => {
+      if (c.unit) {
+        inputs[c.name] = unitSelect(values[c.name], { label: c.label, blank: '', except: c.except, onpick: (u) => { about.textContent = u ? u.name : ''; if (u) c.fill?.(u, set); change(); } });
+        return h('td', { class: 'what' }, inputs[c.name]);
+      }
       if (c.from) {
         const picker = pick(c.from, values[c.name] ? { id: values[c.name], text: String(values[c.name]) } : null, {
-          label: c.label, onpick: (row) => { about.textContent = row.name; c.fill?.(row, set); change(); },
+          label: c.label, onpick: (row) => { about.textContent = row.name; c.fill?.(row, set); change(); picked(row); },
         });
         inputs[c.name] = picker.input;
-        picker.input.addEventListener('input', () => { about.textContent = ''; });
+        // Until it is known which item it is, its units aren't either
+        picker.input.addEventListener('input', () => {
+          about.textContent = '';
+          if (!unitColumn) return;
+          turn += 1;
+          usable = [];
+          unit = null;
+          inputs[unitColumn.name].replaceChildren();
+        });
         return h('td', { class: 'what' }, picker);
+      }
+      if (c.units) {
+        inputs[c.name] = h('select', { 'aria-label': c.label, onchange: () => {
+          const now = usable.find((u) => u.unit === inputs[c.name].value);
+          const input = inputs[c.price];
+          if (input && unit && now && Number(input.value) > 0) input.value = priceIn(Number(input.value), unit, now, own);
+          unit = now;
+          change();
+        } }, values[c.name] && h('option', { value: values[c.name] }, values[c.name]));
+        return h('td', { class: 'unit' }, inputs[c.name]);
       }
       inputs[c.name] = h('input', { inputmode: 'decimal', value: values[c.name] ?? '', 'aria-label': c.label, oninput: change });
       return h('td', { class: 'num' }, inputs[c.name]);
@@ -367,16 +470,26 @@ export function lineEditor(columns, rows, { total, least = 3 } = {}) {
       type: 'button', class: 'plain', 'aria-label': 'Remove line', title: 'Remove line', onclick: () => { tr.remove(); change(); body.dispatchEvent(new Event('change', { bubbles: true })); },
     }, '✕')));
     tr.inputs = inputs;
+    tr.offer = offer;
     body.append(tr);
   }
-  rows.forEach(add);
+  rows.forEach((row) => add(row));
+  if (unitColumn && rows.length) {
+    const mine = [...body.children];
+    unitsOf(rows.map((row) => row.itemid)).then((all) => mine.forEach((tr, i) => {
+      const list = all.get(rows[i].itemid);
+      const now = tr.inputs[unitColumn.name].value;
+      // Not if it was changed meanwhile, or can't be had in it any more
+      if (now === rows[i][unitColumn.name] && list.some((u) => u.unit === now)) tr.offer(list, now);
+    })).catch(() => {});
+  }
   while (body.children.length < Math.max(least, rows.length)) add();
   change();
   const heads = [columns[0].label, 'Name', ...columns.slice(1).map((c) => c.label)];
   const node = h('div', {},
     h('div', { class: 'scroll' }, h('table', { class: 'edit' },
-      h('thead', {}, h('tr', {}, heads.map((name, i) => h('th', { class: i > 1 ? 'num' : undefined }, name)), h('th'))),
+      h('thead', {}, h('tr', {}, heads.map((name, i) => h('th', { class: i > 1 && !columns[i - 1].units ? 'num' : undefined }, name)), h('th'))),
       body, total && h('tfoot', {}, h('tr', {}, h('td', { colspan: columns.length }, 'Total'), sum, h('td'))))),
-    h('button', { type: 'button', onclick: () => { add(); body.lastChild.querySelector('input').focus(); } }, 'Add a line'));
+    h('button', { type: 'button', onclick: () => { add(); body.lastChild.querySelector('input, select').focus(); } }, 'Add a line'));
   return { node, read };
 }

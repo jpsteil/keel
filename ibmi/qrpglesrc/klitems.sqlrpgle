@@ -8,6 +8,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 
 dcl-ds rec likeds(item_t);
@@ -55,7 +56,7 @@ dcl-proc readItem;
                   i.reorder, i.active, s.onhand, s.value,
                   case when s.onhand > 0
                        then dec(s.value / s.onhand, 13, 4) else 0 end,
-                  i.changedby, i.changed
+                  i.changedby, i.changed, i.sellunit, i.buyunit
              into :rec
              from klitem i
              join klstock s on s.itemid = i.id
@@ -113,6 +114,8 @@ dcl-proc item_save export;
   rec.sku       = %upper(%trim(rec.sku));
   rec.name      = %trim(rec.name);
   rec.unit      = %upper(%trim(rec.unit));
+  rec.sellunit  = %upper(%trim(rec.sellunit));
+  rec.buyunit   = %upper(%trim(rec.buyunit));
   rec.type      = %upper(rec.type);
   rec.active    = %upper(rec.active);
   rec.changedby = user_current();
@@ -133,6 +136,17 @@ dcl-proc item_save export;
     return problem('reorder': 'The reorder point can''t be below 0.');
   elseif rec.active <> 'Y' and rec.active <> 'N';
     return problem('active': 'Active must be Y or N.');
+  endif;
+
+  if rec.sellunit = rec.unit;
+    rec.sellunit = '';
+  endif;
+  if rec.buyunit = rec.unit;
+    rec.buyunit = '';
+  endif;
+  result = checkUnit();
+  if not result.ok;
+    return result;
   endif;
 
   // Making one inactive is archiving it, which is a right of its own
@@ -156,9 +170,11 @@ dcl-proc item_save export;
   if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into klitem
-             (sku, name, unit, itemtype, price, reorder, active, changedby)
+             (sku, name, unit, itemtype, price, reorder, active, changedby,
+              sellunit, buyunit)
       values (:rec.sku, :rec.name, :rec.unit, :rec.type, :rec.price,
-              :rec.reorder, :rec.active, :rec.changedby));
+              :rec.reorder, :rec.active, :rec.changedby, :rec.sellunit,
+              :rec.buyunit));
     if sqlcode = 0;
       exec sql insert into klstock (itemid) values (:rec.id);
     endif;
@@ -169,7 +185,8 @@ dcl-proc item_save export;
                     price = case when :keep = 'Y' then price
                                  else :rec.price end,
                     reorder = :rec.reorder, active = :rec.active,
-                    changedby = :rec.changedby
+                    changedby = :rec.changedby,
+                    sellunit = :rec.sellunit, buyunit = :rec.buyunit
               where id = :rec.id and changed = :rec.changed;
     if sqlcode = 100;
       exec sql rollback;
@@ -181,6 +198,8 @@ dcl-proc item_save export;
     result = problem('sku': 'There is already an item ' + rec.sku + '.');
   elseif sqlcode < 0;
     result = sqlProblem('save the item');
+  else;
+    result = checkUse();
   endif;
   if not result.ok;
     exec sql rollback;
@@ -189,6 +208,64 @@ dcl-proc item_save export;
   exec sql commit;
   log_save('items': rec.id);
   return item_get(rec.id: item);
+end-proc;
+
+// ---------------------------------------------------------------
+// The unit must be on the list, and stays once anything was counted in it
+// ---------------------------------------------------------------
+dcl-proc checkUnit;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-s was   varchar(6);
+  dcl-s times int(10);
+
+  if rec.id <> 0;
+    exec sql select unit into :was from klitem where id = :rec.id
+               with nc;
+    if sqlcode < 0;
+      return sqlProblem('read the item');
+    elseif sqlcode = 0 and was = rec.unit;
+      return fine();
+    endif;
+    exec sql select count(*) into :times from (
+               select 1 as n from klmove where itemid = :rec.id
+               union all select 1 from klordln where itemid = :rec.id
+               union all select 1 from klpoln where itemid = :rec.id
+               union all select 1 from klwork where itemid = :rec.id
+               union all select 1 from klworkpt where partid = :rec.id
+               union all select 1 from klbom
+                          where partid = :rec.id and active = 'Y'
+               union all select 1 from klitunit
+                          where itemid = :rec.id and active = 'Y') as x
+               with nc;
+    if sqlcode < 0;
+      return sqlProblem('see where the item is used');
+    elseif times > 0;
+      return problem('unit': 'This item is already counted in ' + was
+                           + ', so its unit stays.');
+    endif;
+  endif;
+  return unit_check(rec.unit);
+end-proc;
+
+// ---------------------------------------------------------------
+// It must be possible to convert what it is sold and bought in
+// ---------------------------------------------------------------
+dcl-proc checkUse;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s num packed(31: 14);
+  dcl-s den packed(31: 14);
+
+  result = unit_factor(rec.id: rec.sellunit: num: den);
+  if not result.ok;
+    result.field = 'sellunit';
+    return result;
+  endif;
+  result = unit_factor(rec.id: rec.buyunit: num: den);
+  if not result.ok;
+    result.field = 'buyunit';
+  endif;
+  return result;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -220,7 +297,7 @@ dcl-proc item_listOpen export;
            i.reorder, i.active, s.onhand, s.value,
            case when s.onhand > 0
                 then dec(s.value / s.onhand, 13, 4) else 0 end,
-           i.changedby, i.changed
+           i.changedby, i.changed, i.sellunit, i.buyunit
       from klitem i
       join klstock s on s.itemid = i.id
      where i.active = :wantLive
@@ -272,9 +349,15 @@ dcl-proc item_stock export;
     unitcost packed(13: 4) value;
     movedate date(*iso) value;
     ref      varchar(20) const;
+    unit     varchar(6) const options(*nopass);
   end-pi;
   dcl-ds result likeds(result_t);
   dcl-ds item   likeds(item_t);
+  dcl-s used   varchar(6) inz('');
+  dcl-s num    packed(31: 14);
+  dcl-s den    packed(31: 14);
+  dcl-s exact  packed(19: 6);
+  dcl-s stock  packed(13: 3);
   dcl-s value  packed(13: 2) inz(0);
   dcl-s contra int(10);
 
@@ -296,22 +379,41 @@ dcl-proc item_stock export;
     return problem('ref': 'Type the reason.');
   endif;
 
+  if %parms >= 7;
+    used = unit;
+  endif;
+  result = unit_factor(id: used: num: den);
+  if result.ok;
+    result = unit_convert(qty: num: den: 3: exact);
+  endif;
+  if result.ok and qty <> 0 and exact = 0;
+    result = problem('qty': 'That is too little to count in '
+                          + item.unit + '.');
+  endif;
+  if not result.ok;
+    return result;
+  endif;
+
   contra = set_acct('ADJUST');
   if kind = 'R';
     contra = set_acct('UNBILLED');
   endif;
-  if unitcost = 0 and (kind = 'A' or not user_can('money.cost'));
-    unitcost = item.cost;
-  endif;
-  if qty > 0;
+  if qty <> 0;
     monitor;
-      eval(h) value = qty * unitcost;
+      stock = exact;
+      if qty < 0;
+        value = 0;
+      elseif unitcost = 0 and (kind = 'A' or not user_can('money.cost'));
+        eval(h) value = stock * item.cost;
+      else;
+        eval(h) value = qty * unitcost;
+      endif;
     on-error;
       return problem('qty': 'That value is too large.');
     endmon;
   endif;
 
-  result = item_move(id: kind: qty: value: movedate: ref: contra);
+  result = item_move(id: kind: stock: value: movedate: ref: contra);
   if result.ok;
     exec sql commit;
     if sqlcode < 0;
@@ -341,6 +443,7 @@ dcl-proc item_move export;
   dcl-s onhand packed(13: 3);
   dcl-s stock  packed(13: 2);
   dcl-s sku    varchar(20);
+  dcl-s unit   varchar(6);
 
   result = user_may('');
   if not result.ok;
@@ -358,7 +461,8 @@ dcl-proc item_move export;
   elseif sqlcode < 0;
     return sqlProblem('lock the stock');
   endif;
-  exec sql select s.onhand, s.value, i.sku into :onhand, :stock, :sku
+  exec sql select s.onhand, s.value, i.sku, i.unit
+             into :onhand, :stock, :sku, :unit
              from klstock s join klitem i on i.id = s.itemid
             where s.itemid = :id;
   if sqlcode < 0;
@@ -369,8 +473,8 @@ dcl-proc item_move export;
     if onhand = 0;
       return problem('qty': 'There is no ' + sku + ' in stock.');
     elseif onhand + qty < 0;
-      return problem('qty': 'There are only ' + %char(onhand) + ' of '
-                          + sku + ' in stock.');
+      return problem('qty': 'There are only ' + %char(onhand) + ' ' + unit
+                          + ' of ' + sku + ' in stock.');
     elseif onhand + qty = 0;
       value = -stock;           // so that no pennies are left behind
     else;

@@ -65,7 +65,22 @@ Service program KLACCTS holds the rules for accounts, journal entries and balanc
 
 An order can be started from who or what it is for, and then has that filled in. On 5250 it is option 6 on the customers and vendors, and option W on the items for a work order. On the web it is New on the list of one customer's, vendor's or item's orders.
 
-KLPICKR is the F4 window for customers and items that these screens share.
+KLPICKR is the F4 window for customers, items and units that these screens share.
+
+## Units of measure
+
+An item is kept in one unit, and its stock, price, cost and reorder point are in that. Everything else can be typed in any unit it converts to: lines of sales and purchase orders, goods received or counted, parts lists, and how many to make. Keel converts as it goes into or out of stock.
+
+There are two ways to convert:
+
+- By kind. Units that count, weigh or measure the same thing convert by themselves, such as 12 EA in a DOZ or 12 IN in a FT. The size of each is on the list of units (table KLUNIT, screen KLUNITR, or Units of measure under Inventory). It starts with the usual ones, US and metric.
+- By item. What is in a box differs, so each item says it: 1 BOX is 12 EA. The same goes for a unit of another kind, such as 1 ROLL is 50 FT, or 3 KG is 10 EA. Once 1 ROLL is 50 FT, the item can be had in inches and yards too. These are in KLITUNIT, on screen KLITUNR (option U on the items) or Change units on an item on the web.
+
+An item can also say what it is usually sold and bought in, which new order lines then start with. The price or cost on a line is for its own unit: it is filled in from the item's and converted when the unit changes. Prices have 2 decimals and costs 4, so for a very small unit check what was filled in.
+
+An order line keeps the conversion it was saved with, so putting 10 in a box from now on changes no order. Parts of a line always add up to the whole in stock: twelve single ones shipped from a dozen take out exactly one. The unit an item is kept in can't be changed once anything was counted in it, and a unit that active items use can't be archived.
+
+Service program KLUNITS holds these rules, and view KLITEMUN has every unit of every item. The API has `/units`, `/items/{id}/units` and `/items/{id}/convert`, and AI tools have `item_units`, `convert`, `set_item_units`, `add_unit` and `change_unit`. Seeing units takes the right to see items.
 
 ## Web page and REST API
 
@@ -86,7 +101,7 @@ The page opens on its apps: Sales, Purchasing, Inventory, Manufacturing, Account
 
 - Type in the search box to search one field. The right arrow on a customer or vendor shows the ones that match. The arrow at its end has filters, groups inside groups, custom filters, and searches to save, one of which can open by itself. Saved searches are yours alone, in the company where you saved them. Searches are done by Db2 over everything, and are in the page's address, so they can be bookmarked.
 - Click a heading to sort. Tick rows to archive or export them.
-- A form has its actions and status at the top, buttons for what goes with it, and tabs. Change it in place: Save and Discard come up when something is changed.
+- A form has its actions and status at the top, buttons for what goes with it, and tabs. A list in a tab with more than ten lines shows ten at a time, with its own search box. Change it in place: Save and Discard come up when something is changed.
 
 Settings are environment variables, or lines in a file `keel.env` in the same folder: KEEL_LIB (Keel's library, KEEL if left out), KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
 

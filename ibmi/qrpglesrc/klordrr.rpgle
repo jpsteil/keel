@@ -21,6 +21,7 @@ dcl-f KLORDRD workstn extdesc('KLORDRD') extfile(*extdesc)
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLNOTE_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLORDR_H
 
@@ -29,6 +30,7 @@ dcl-pr pick extpgm('KLPICKR');
   search varchar(40) const;
   id     int(10);
   code   varchar(20);
+  about  varchar(10) const options(*nopass);
 end-pr;
 
 dcl-pr picking extpgm('KLPKLR');
@@ -533,15 +535,18 @@ dcl-proc loadLines;
     LSKU = '';
     LNAME = '';
     LQTY = 0;
+    LUNIT = '';
     LPRICE = 0;
     if lrrn <= lineCount;
       LSKU = lines(lrrn).sku;
       LNAME = lines(lrrn).name;
       LQTY = lines(lrrn).qty;
+      LUNIT = lines(lrrn).unit;
       LPRICE = lines(lrrn).price;
     endif;
     LWAS = LSKU;
     LWASPR = LPRICE;
+    LWASUN = LUNIT;
     write LNSFL;
   endfor;
   ind.lineDsp = (rows > 0);
@@ -551,11 +556,13 @@ end-proc;
 
 // ---------------------------------------------------------------
 // Take the rows typed in, leaving out empty ones.  A new or changed item
-// gets its usual price, unless a price was typed too
+// gets its usual price, unless a price was typed too.
+// With another unit, the price is converted to it
 // ---------------------------------------------------------------
 dcl-proc readLines;
   dcl-ds item  likeds(item_t);
   dcl-ds found likeds(result_t);
+  dcl-s was varchar(6);
 
   clear lines;
   lineCount = 0;
@@ -569,10 +576,18 @@ dcl-proc readLines;
     lines(lineCount).sku = %trim(LSKU);
     lines(lineCount).qty = LQTY;
     lines(lineCount).price = LPRICE;
-    if LSKU <> LWAS and LPRICE = LWASPR and LSKU <> '';
+    lines(lineCount).unit = %trim(LUNIT);
+    if LSKU <> '' and (LSKU <> LWAS or LUNIT <> LWASUN);
       found = item_find(%trim(LSKU): item);
-      if found.ok and item.price <= 9999999.99;
-        lines(lineCount).price = item.price;
+      if found.ok and LSKU <> LWAS and LUNIT = LWASUN;
+        lines(lineCount).unit = item.sellunit;
+      endif;
+      if found.ok and LPRICE = LWASPR;
+        was = '*';
+        if LSKU = LWAS;
+          was = %trim(LWASUN);
+        endif;
+        lines(lineCount).price = inUnit(item: was: lines(lineCount).unit);
       endif;
     endif;
   endfor;
@@ -594,13 +609,16 @@ dcl-proc showLines;
     if n < lineCount and rowOf(n + 1) = lrrn;
       n += 1;
       LSKU = lines(n).sku;
+      LUNIT = lines(n).unit;
       LNAME = lines(n).name;
       LPRICE = lines(n).price;
     else;
+      LUNIT = '';
       LPRICE = 0;
     endif;
     LWAS = LSKU;
     LWASPR = LPRICE;
+    LWASUN = LUNIT;
     ind.badSku = (lrrn = badRow and LNAME = '');
     ind.badQty = (lrrn = badRow and LNAME <> '');
     ind.toSku = ind.badSku;
@@ -614,7 +632,7 @@ dcl-proc showLines;
 end-proc;
 
 // ---------------------------------------------------------------
-// F4: a list of items on a line, or of customers anywhere else
+// F4: a list of items or units on a line, or of customers anywhere else
 // ---------------------------------------------------------------
 dcl-proc promptField;
   dcl-s row    int(10);
@@ -631,15 +649,21 @@ dcl-proc promptField;
   else;
     LTOPREC = row;
     chain row LNSFL;
-    search = %trim(LSKU);
-    pick('I': search: id: code);
-    chain row LNSFL;
-    if id > 0;
-      LSKU = code;
-      LPRICE = 0;
-      LWAS = '';
-      LWASPR = 0;
-      update LNSFL;
+    if AFLD = 'LUNIT';
+      promptUnit();
+    else;
+      search = %trim(LSKU);
+      pick('I': search: id: code);
+      chain row LNSFL;
+      if id > 0;
+        LSKU = code;
+        LPRICE = 0;
+        LWAS = '';
+        LWASPR = 0;
+        LUNIT = '';
+        LWASUN = '';
+        update LNSFL;
+      endif;
     endif;
   endif;
 
@@ -653,6 +677,67 @@ dcl-proc promptField;
   else;
     showLines(0);
   endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// The units that the item on the row just read can be counted in
+// ---------------------------------------------------------------
+dcl-proc promptUnit;
+  dcl-ds item  likeds(item_t);
+  dcl-ds found likeds(result_t);
+  dcl-s id   int(10);
+  dcl-s code varchar(20);
+
+  found = item_find(%trim(LSKU): item);
+  if not found.ok;
+    return;
+  endif;
+  pick('N': '': id: code: %char(item.id));
+  if id > 0;
+    chain LCSRRRN LNSFL;
+    LUNIT = code;
+    update LNSFL;
+  endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// The price on this row, for another unit.  Was is the unit it was for, or
+// * for the item's usual price
+// ---------------------------------------------------------------
+dcl-proc inUnit;
+  dcl-pi *n packed(11: 2);
+    item likeds(item_t) const;
+    was  varchar(6) const;
+    unit varchar(6) const;
+  end-pi;
+  dcl-ds done likeds(result_t);
+  dcl-s own  packed(19: 6);
+  dcl-s answer packed(19: 6);
+  dcl-s code varchar(6);
+  dcl-s num  packed(31: 14);
+  dcl-s den  packed(31: 14);
+
+  own = item.price;
+  if was <> '*';
+    code = was;
+    done = unit_factor(item.id: code: num: den);
+    if done.ok;
+      done = unit_convert(own: num: den: 2: answer);
+    endif;
+    if done.ok and answer <> LPRICE;
+      done = unit_convert(LPRICE: den: num: 6: own);      // one they typed
+    endif;
+  endif;
+  code = unit;
+  done = unit_factor(item.id: code: num: den);
+  if not done.ok;
+    return LPRICE;               // which is said when the order is checked
+  endif;
+  done = unit_convert(own: num: den: 2: answer);
+  if not done.ok or answer > 9999999.99;
+    return 0;
+  endif;
+  return answer;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -701,6 +786,7 @@ dcl-proc shipOrder;
     HNAME = lines(hrrn).name;
     HLEFT = lines(hrrn).qty - lines(hrrn).shipped;
     HQTY = HLEFT;
+    HUNIT = lines(hrrn).unit;
     write SHSFL;
   endfor;
   ind.shipDsp = *on;

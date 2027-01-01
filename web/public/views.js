@@ -9,6 +9,9 @@ export const ACCOUNT_TYPES = { A: 'Asset', L: 'Liability', E: 'Equity', I: 'Inco
 export const ITEM_TYPES = { B: 'Bought', M: 'Made here' };
 export const MOVES = { R: 'Received', S: 'Shipped', A: 'Adjusted', I: 'Issued to work order', P: 'Made' };
 export const YES_NO = { Y: 'Yes', N: 'No' };
+export const UNIT_KINDS = { C: 'Count', W: 'Weight', L: 'Length', A: 'Area', V: 'Volume', T: 'Time', P: 'Pack' };
+// What the size of a unit is in, by its kind
+export const UNIT_SIZES = { C: '', W: 'g', L: 'mm', A: 'cm²', V: 'ml', T: 'min', P: '' };
 const SOURCES = { MANUAL: 'By hand', INVOICE: 'Invoice', BILL: 'Bill', STOCK: 'Stock' };
 
 // ---- Apps and their menus ---------------------------------------
@@ -25,7 +28,7 @@ export const APPS = [
     ['To do', [['Orders to receive', 'purchase-orders?f=open'], ['Receipts to bill', 'receipts?f=todo'], ['Items to reorder', 'items?f=low']]],
     ['Items', 'items']] },
   { id: 'inventory', name: 'Inventory', tone: 'teal', menus: [
-    ['Items', [['Items', 'items'], ['Items to reorder', 'items?f=low']]],
+    ['Items', [['Items', 'items'], ['Items to reorder', 'items?f=low'], ['Units of measure', 'units']]],
     ['Shipping', [['Orders to ship', 'orders?f=open'], ['Shipments', 'shipments']]],
     ['Receiving', [['Orders to receive', 'purchase-orders?f=open'], ['Receipts', 'receipts']]],
     ['Stock movements', 'movements']] },
@@ -71,16 +74,22 @@ export const VIEWS = {
   vendors: { ...partner, title: 'Vendors', right: 'vendors', add: 'vendors.add', fields: { ...partner.fields, terms: number('Days to pay') } },
 
   items: { title: 'Items', right: 'items', add: 'items.add', sort: 'sku',
-    fields: { what: text('Item'), sku: text('Item code'), name: text('Name'), type: choice('Type', ITEM_TYPES), unit: text('Unit'), onhand: number('In stock'), reorder: number('Reorder at'),
+    fields: { what: text('Item'), sku: text('Item code'), name: text('Name'), type: choice('Type', ITEM_TYPES), unit: text('Unit'), sellunit: text('Sold in'), buyunit: text('Bought in'), onhand: number('In stock'), reorder: number('Reorder at'),
       cost: number('Average cost', COST), value: number('Worth', COST), price: number('Price', PRICE), changedby: text('Changed by') },
     columns: ['sku', ['name', { wide: true }], 'type', ['onhand', { format: 'qty', late: (r) => r.low === 'Y' && 'low' }], 'unit', ['cost', { format: 'cost' }], ['value', { format: 'money', sum: true }], ['price', { format: 'money' }]],
     search: ['what', 'type'], groups: ['type', 'unit'],
     filters: [[{ id: 'low', label: 'To reorder', where: [['low', 'is', 'Y']] }, { id: 'instock', label: 'In stock', where: [['onhand', 'gt', 0]] }, { id: 'none', label: 'None in stock', where: [['onhand', 'le', 0]] }],
       [{ id: 'made', label: 'Made here', where: [['type', 'is', 'M']] }, { id: 'bought', label: 'Bought', where: [['type', 'is', 'B']] }], ARCHIVED] },
 
+  units: { title: 'Units of measure', right: 'units', add: 'units.add', sort: 'code',
+    fields: { what: text('Unit'), code: text('Code'), name: text('Name'), kind: choice('Kind', UNIT_KINDS), factor: number('Size'), changedby: text('Changed by') },
+    columns: ['code', ['name', { wide: true }], 'kind', ['factor', { text: (r) => (r.kind === 'P' ? 'Set for each item' : `${r.factor} ${UNIT_SIZES[r.kind]}`) }]],
+    search: ['what', 'kind'], groups: ['kind'],
+    filters: [Object.entries(UNIT_KINDS).map(([code, label]) => ({ id: label.toLowerCase(), label, where: [['kind', 'is', code]] })), ARCHIVED] },
+
   movements: { title: 'Stock movements', right: 'moves', archive: 'items.archive', sort: '-date', link: (r) => `items/${r.itemid}`,
-    fields: { what: text('Item'), sku: text('Item code'), name: text('Name'), date: date('Date'), kind: choice('What', MOVES), qty: number('Quantity'), value: number('Value', COST), ref: text('Reference'), movedby: text('By'), itemid: number('Item no.'), entryid: number('Entry') },
-    columns: ['date', 'sku', ['name', { wide: true }], 'kind', ['qty', { format: 'qty', sum: true }], ['value', { format: 'money', sum: true }], 'ref', 'movedby'],
+    fields: { what: text('Item'), sku: text('Item code'), name: text('Name'), date: date('Date'), kind: choice('What', MOVES), qty: number('Quantity'), unit: text('Unit'), value: number('Value', COST), ref: text('Reference'), movedby: text('By'), itemid: number('Item no.'), entryid: number('Entry') },
+    columns: ['date', 'sku', ['name', { wide: true }], 'kind', ['qty', { format: 'qty', sum: true }], 'unit', ['value', { format: 'money', sum: true }], 'ref', 'movedby'],
     search: ['what', 'ref', 'kind', 'movedby'], dates: ['date'], groups: ['sku', 'kind', 'date', 'movedby'],
     filters: [[{ id: 'in', label: 'Into stock', where: [['qty', 'gt', 0]] }, { id: 'out', label: 'Out of stock', where: [['qty', 'lt', 0]] }], ARCHIVED] },
 
@@ -121,8 +130,8 @@ export const VIEWS = {
     filters: [[{ id: 'unpaid', label: 'Unpaid', where: [['unpaid', 'is', 'Y']] }, { id: 'paid', label: 'Paid', where: [['unpaid', 'is', 'N']] }], [{ id: 'late', label: 'Late', where: [['late', 'is', 1]] }], ARCHIVED] },
 
   'work-orders': { title: 'Work orders', right: 'work', add: 'work.add', newFor: 'itemid', sort: '-id',
-    fields: { id: number('Order'), what: text('Item'), sku: text('Item code'), itemid: number('Item no.'), name: text('Name'), qty: number('Quantity'), date: date('Due'), doneqty: number('Made'), cost: number('Cost of parts', COST), status: choice('Status', WORK), changedby: text('Changed by') },
-    columns: ['id', 'sku', ['name', { wide: true }], ['qty', { format: 'qty', sum: true }], 'date', ['doneqty', { format: 'qty', sum: true }], ['cost', { format: 'money', sum: true }], ['status', { tag: { O: 'warn', I: 'warn', D: 'good', X: '' } }]],
+    fields: { id: number('Order'), what: text('Item'), sku: text('Item code'), itemid: number('Item no.'), name: text('Name'), qty: number('Quantity'), unit: text('Unit'), date: date('Due'), doneqty: number('Made'), cost: number('Cost of parts', COST), status: choice('Status', WORK), changedby: text('Changed by') },
+    columns: ['id', 'sku', ['name', { wide: true }], ['qty', { format: 'qty', sum: true }], 'unit', 'date', ['doneqty', { format: 'qty', sum: true }], ['cost', { format: 'money', sum: true }], ['status', { tag: { O: 'warn', I: 'warn', D: 'good', X: '' } }]],
     search: ['what', 'id', 'status'], dates: ['date'], groups: ['sku', 'status', 'date', 'changedby'],
     filters: [[{ id: 'todo', label: 'Unfinished', where: [['status', 'is', 'O'], ['status', 'is', 'I']] }, { id: 'done', label: 'Done', where: [['status', 'is', 'D']] }, { id: 'cancelled', label: 'Cancelled', where: [['status', 'is', 'X']] }], [{ id: 'late', label: 'Late', where: [['late', 'is', 'Y']] }], ARCHIVED] },
 

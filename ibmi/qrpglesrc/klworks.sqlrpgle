@@ -7,6 +7,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLNOTE_H
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLWORK_H
 
@@ -34,7 +35,8 @@ dcl-proc bom_get export;
   endif;
 
   exec sql declare bomlines cursor with hold for
-    select b.partid, i.sku, i.name, b.qty, dec(0, 13, 3), s.onhand
+    select b.partid, i.sku, i.name, b.qty, dec(0, 13, 3), s.onhand,
+           b.unit, i.unit
       from klbom b
       join klitem i on i.id = b.partid
       join klstock s on s.itemid = b.partid
@@ -74,6 +76,8 @@ dcl-proc bom_save export;
   dcl-ds first  likeds(result_t);
   dcl-ds result likeds(result_t);
   dcl-ds item   likeds(item_t);
+  dcl-s num packed(31: 14);
+  dcl-s den packed(31: 14);
   dcl-s i int(10);
   dcl-s j int(10);
 
@@ -105,7 +109,10 @@ dcl-proc bom_save export;
         result = problem('': 'Item ' + item.sku + ' is not active.');
       elseif parts(i).qty <= 0;
         result = problem('': 'Type a quantity above 0.');
+      else;
+        result = unit_factor(item.id: parts(i).unit: num: den);
       endif;
+      parts(i).kept = item.unit;
       for j = 1 to i - 1;
         if result.ok and parts(j).itemid = item.id;
           result = problem('': item.sku + ' is on the list twice.');
@@ -159,12 +166,13 @@ dcl-proc writeBom;
   for i = 1 to count;
     prt = parts(i);
     exec sql merge into klbom b
-             using (values (:itemid, :prt.itemid, :prt.qty))
-                   as n (itemid, partid, qty)
+             using (values (:itemid, :prt.itemid, :prt.qty, :prt.unit))
+                   as n (itemid, partid, qty, unit)
                 on b.itemid = n.itemid and b.partid = n.partid
-              when matched then update set qty = n.qty, active = 'Y'
-              when not matched then insert (itemid, partid, qty)
-                   values (n.itemid, n.partid, n.qty);
+              when matched then update set qty = n.qty, unit = n.unit,
+                                           active = 'Y'
+              when not matched then insert (itemid, partid, qty, unit)
+                   values (n.itemid, n.partid, n.qty, n.unit);
     if sqlcode < 0;
       return sqlProblem('save the parts');
     endif;
@@ -224,7 +232,8 @@ dcl-proc readWork;
 
   count = 0;
   exec sql select w.id, w.itemid, i.sku, i.name, w.qty, w.duedate,
-                  w.status, w.doneqty, w.cost, w.changedby, w.changed
+                  w.status, w.doneqty, w.cost, w.changedby, w.changed,
+                  i.unit
              into :rec
              from klwork w
              join klitem i on i.id = w.itemid
@@ -237,7 +246,8 @@ dcl-proc readWork;
   endif;
 
   exec sql declare workparts cursor with hold for
-    select p.partid, i.sku, i.name, dec(0, 11, 4), p.need, s.onhand
+    select p.partid, i.sku, i.name, dec(0, 11, 4), p.need, s.onhand,
+           i.unit, i.unit
       from klworkpt p
       join klitem i on i.id = p.partid
       join klstock s on s.itemid = p.partid
@@ -276,6 +286,9 @@ dcl-proc work_add export;
   end-pi;
   dcl-ds result likeds(result_t);
   dcl-ds item   likeds(item_t);
+  dcl-s num   packed(31: 14);
+  dcl-s den   packed(31: 14);
+  dcl-s exact packed(19: 6);
   dcl-s made int(10);
 
   result = user_may('work.add');
@@ -296,6 +309,19 @@ dcl-proc work_add export;
   elseif work.duedate < d'2000-01-01';
     return problem('duedate': 'Check the date.');
   endif;
+  result = unit_factor(item.id: work.unit: num: den);
+  if result.ok;
+    result = unit_convert(work.qty: num: den: 3: exact);
+  endif;
+  if result.ok and (exact = 0 or exact > 9999999999.999);
+    result = problem('qty': 'That doesn''t come to a quantity in '
+                          + item.unit + '.');
+  endif;
+  if not result.ok;
+    return result;
+  endif;
+  work.qty = exact;
+  work.unit = item.unit;
 
   rec = work;
   rec.changedby = user_current();
@@ -306,8 +332,13 @@ dcl-proc work_add export;
     result = sqlProblem('save the work order');
   else;
     exec sql insert into klworkpt (workid, partid, need)
-             select :rec.id, partid, dec(round(qty * :rec.qty, 3), 13, 3)
-               from klbom where itemid = :rec.itemid and active = 'Y';
+             select :rec.id, b.partid,
+                    dec(round(decfloat(b.qty) * :rec.qty * v.num / v.den,
+                              3), 13, 3)
+               from klbom b
+               left join klitemun v on v.itemid = b.partid
+                                   and v.unit = b.unit
+              where b.itemid = :rec.itemid and b.active = 'Y';
     made = sqlerrd(3);
     if sqlcode < 0;
       result = sqlProblem('copy the parts list');

@@ -165,6 +165,8 @@ export function show(title, around, ...content) {
       parts.center && h('div', { class: 'center' }, parts.center),
       parts.right && h('div', { class: 'right' }, parts.right)),
     told(), content));
+  // Taking away a field with the cursor in it can report one more change
+  setDirty(false);
 }
 
 // ---- One record -------------------------------------------------
@@ -244,7 +246,6 @@ export function sheet(title, o) {
     for (const what of ['input', 'change']) node.addEventListener(what, () => setDirty(true));
     inside = node;
   }
-  setDirty(false);
   // A number alone says too little in the links and the browser's tab
   show(/^\d+$/.test(title) ? `${o.kind} ${title}` : title, { left: saving, menu: o.menu, right: !o.edit?.isNew && walker(name, id) },
     (actions.length > 0 || steps) && h('div', { class: 'statusbar' }, h('div', { class: 'acts' }, actions),

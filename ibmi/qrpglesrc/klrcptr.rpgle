@@ -272,6 +272,7 @@ dcl-proc showReceipt;
     LSKU = lines(lrrn).sku;
     LNAME = lines(lrrn).name;
     LQTY = lines(lrrn).qty;
+    LUNIT = lines(lrrn).unit;
     LCOST = lines(lrrn).cost;
     write LNSFL;
   endfor;

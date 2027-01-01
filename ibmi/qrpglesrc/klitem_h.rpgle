@@ -6,7 +6,7 @@ dcl-ds item_t qualified template;
   id        int(10);
   sku       varchar(20);
   name      varchar(40);
-  unit      varchar(6);
+  unit      varchar(6);       // stock, price and cost are in this
   type      char(1);          // B=bought, M=made here
   price     packed(11: 2);
   reorder   packed(13: 3);    // low when stock is at or under this
@@ -16,6 +16,8 @@ dcl-ds item_t qualified template;
   cost      packed(13: 4);    // value / onhand
   changedby varchar(30);
   changed   timestamp(6);
+  sellunit  varchar(6);       // what it is usually sold and bought in.
+  buyunit   varchar(6);       // blank is unit, which it is kept in
 end-ds;
 
 dcl-ds move_t qualified template;
@@ -62,7 +64,8 @@ dcl-pr item_listClose end-pr;
 
 // Receive bought goods (kind R), or adjust stock up or down (kind A).
 // A unit cost of 0 when adjusting up means the average cost, and also when
-// receiving, for someone who can't see costs
+// receiving, for someone who can't see costs.  Qty and unit cost are in
+// unit, which is the item's own if left out or blank
 dcl-pr item_stock likeds(result_t);
   id       int(10) value;
   kind     char(1) value;
@@ -70,6 +73,7 @@ dcl-pr item_stock likeds(result_t);
   unitcost packed(13: 4) value;
   movedate date(*iso) value;
   ref      varchar(20) const;
+  unit     varchar(6) const options(*nopass);
 end-pr;
 
 // Move stock and post its value, as part of a larger change: the caller

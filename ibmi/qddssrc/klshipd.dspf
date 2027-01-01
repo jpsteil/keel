@@ -55,9 +55,10 @@
      A*  One shipment, and invoicing it
      A          R LNSFL                     SFL
      A            LSKU          20A  O 11  3
-     A            LNAME         26A  O 11 25
-     A            LQTY           9Y 3O 11 53EDTCDE(1)
-     A            LPRICE         9Y 2O 11 67EDTCDE(1)
+     A            LNAME         23A  O 11 25
+     A            LQTY           9Y 3O 11 50EDTCDE(1)
+     A            LUNIT          6A  O 11 62
+     A            LPRICE         9Y 2O 11 69EDTCDE(1)
      A  91                                  DSPATR(ND)
      A          R LNCTL                     SFLCTL(LNSFL)
      A                                      SFLSIZ(0009)
@@ -89,9 +90,11 @@
      A                                      COLOR(WHT)
      A                                 10 25'Name'
      A                                      COLOR(WHT)
-     A                                 10 56'Quantity'
+     A                                 10 53'Quantity'
      A                                      COLOR(WHT)
-     A N91                             10 74'Price'
+     A                                 10 62'Unit'
+     A                                      COLOR(WHT)
+     A N91                             10 76'Price'
      A                                      COLOR(WHT)
      A          R LNFOOT
      A            PKEYS         76A  O 22  3COLOR(BLU)

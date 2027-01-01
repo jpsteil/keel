@@ -65,8 +65,8 @@ for i = 1 to count;
     iter;
   endif;
   result = item_get(lines(i).itemid: item);
-  row(lines(i).sku: lines(i).name: %char(left) + ' ' + item.unit:
-      %char(item.onhand): '________');
+  row(lines(i).sku: lines(i).name: %char(left) + ' ' + lines(i).unit:
+      %char(item.onhand) + ' ' + item.unit: '________');
   print('');
 endfor;
 close QSYSPRT;

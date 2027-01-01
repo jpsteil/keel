@@ -9,6 +9,7 @@ dcl-f KLBOMD workstn extdesc('KLBOMD') extfile(*extdesc)
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLWORK_H
 
@@ -17,6 +18,7 @@ dcl-pr pick extpgm('KLPICKR');
   search varchar(40) const;
   id     int(10);
   code   varchar(20);
+  about  varchar(10) const options(*nopass);
 end-pr;
 
 dcl-pi *n;
@@ -54,7 +56,7 @@ if result.ok;
 endif;
 PMSG = result.message;
 ind.isError = not result.ok;
-PKEYS = 'Enter=Save   F3=Exit   F4=List of items   F12=Cancel';
+PKEYS = 'Enter=Save   F3=Exit   F4=List   F12=Cancel';
 if result.ok and item.type <> 'M';
   ind.readOnly = *on;
   PMSG = 'This item is bought, so it has no parts list. Change its type '
@@ -117,10 +119,12 @@ dcl-proc loadLines;
     LSKU = '';
     LNAME = '';
     LQTY = 0;
+    LUNIT = '';
     if lrrn <= count;
       LSKU = parts(lrrn).sku;
       LNAME = parts(lrrn).name;
       LQTY = parts(lrrn).qty;
+      LUNIT = parts(lrrn).unit;
     endif;
     write LNSFL;
   endfor;
@@ -143,6 +147,7 @@ dcl-proc readLines;
     parts(count).sku = %trim(LSKU);
     parts(count).name = %trim(LNAME);
     parts(count).qty = LQTY;
+    parts(count).unit = %trim(LUNIT);
   endfor;
 end-proc;
 
@@ -160,6 +165,7 @@ dcl-proc showLines;
       n += 1;
       LSKU = parts(n).sku;
       LNAME = parts(n).name;
+      LUNIT = parts(n).unit;
     endif;
     ind.badSku = (lrrn = badRow and LNAME = '');
     ind.badQty = (lrrn = badRow and LNAME <> '');
@@ -189,6 +195,18 @@ dcl-proc promptPart;
   endif;
   LTOPREC = row;
   chain row LNSFL;
+  if AFLD = 'LUNIT';
+    result = item_find(%trim(LSKU): one);
+    if result.ok;
+      pick('N': '': id: code: %char(one.id));
+    endif;
+    if result.ok and id > 0;
+      chain row LNSFL;
+      LUNIT = code;
+      update LNSFL;
+    endif;
+    return;
+  endif;
   search = %trim(LSKU);
   pick('I': search: id: code);
   if id = 0;
@@ -200,6 +218,7 @@ dcl-proc promptPart;
   result = item_get(id: one);
   if result.ok;
     LNAME = one.name;
+    LUNIT = one.unit;
   endif;
   update LNSFL;
   badRow = 0;

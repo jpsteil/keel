@@ -196,7 +196,7 @@ async function mcp(admin, viewer, tokens, day, vendor, lamp) {
   // A viewer sees and does only what they may
   const asViewer = { token: tokens.viewer };
   const seen = (await ask('tools/list', {}, asViewer)).body.result.tools.map((t) => t.name);
-  ok('viewer\'s tools', seen.join() === 'overview,find,get,settings,notes,notes_for_me', seen);
+  ok('viewer\'s tools', seen.join() === 'overview,find,get,settings,notes,notes_for_me,convert', seen);
   await good('find', { what: 'items' }, (r) => r.rows.length > 3, asViewer);
   for (const [name, args] of [['add_customer', { name: 'No' }], ['change_customer', { id: 1, name: 'No' }], ['ship_order', { id: 1, date: day }]]) {
     await refused(name, args, 'roles don\'t let you', asViewer);
@@ -204,7 +204,7 @@ async function mcp(admin, viewer, tokens, day, vendor, lamp) {
 
   // Looking
   await good('overview', {}, (r) => r.you.username === admin.username && r.you.today === day && r.stockvalue > 0);
-  for (const what of ['customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'receivables', 'purchase_orders', 'receipts', 'bills', 'payables', 'work_orders', 'accounts', 'journal_entries', 'trial_balance']) {
+  for (const what of ['customers', 'vendors', 'items', 'units', 'orders', 'shipments', 'invoices', 'receivables', 'purchase_orders', 'receipts', 'bills', 'payables', 'work_orders', 'accounts', 'journal_entries', 'trial_balance']) {
     await good('find', { what, limit: 2 }, (r) => r.rows.length > 0 && r.rows.length <= 2 && typeof r.more === 'boolean');
   }
   await good('find', { what: 'items', search: 'lamp' }, (r) => r.rows.length === 1 && r.rows[0].sku === 'LAMP-DESK');
@@ -277,6 +277,117 @@ function amountsIn(value) {
   return Object.entries(value).flatMap(([name, v]) => [...(MONEY.has(name) ? [name] : []), ...amountsIn(v)]);
 }
 
+// Units of measure: everything is counted in one unit, and typed in any
+async function units(admin, tokens, day, vendor, cid) {
+  const A = admin.auth;
+  const api = async (method, where, body, who = A) => call(who, method, `/api${where}`, body);
+  const good = async (what, asked, test) => {
+    const got = await asked;
+    ok(`units: ${what}`, got.status < 300 && test(got.body), got);
+    return got.body;
+  };
+  const refused = async (what, asked, field, words) => {
+    const got = await asked;
+    ok(`units: ${what} refused`, got.status === 422 && got.body.field === field && got.body.message.includes(words), got);
+  };
+  const tool = async (name, args) => {
+    const { body } = await call({ Authorization: `Bearer ${tokens.admin}` }, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const { isError, content: [{ text }] } = body.result;
+    return isError ? { status: 422, body: { message: text, field: '' } } : { status: 200, body: JSON.parse(text) };
+  };
+  const onhand = async (id) => (await api('GET', `/items/${id}`)).body.onhand;
+
+  // The list
+  const code = random().slice(0, 6).toUpperCase().replace(/^\d/, 'X');
+  await good('searched', api('GET', '/units?search=doz'), (r) => r.some((u) => u.code === 'DOZ' && u.factor === 12 && u.kind === 'C'));
+  const made = await good('added', api('POST', '/units', { code: code.toLowerCase(), name: 'API test', kind: 'L', factor: '2.5' }), (r) => r.code === code && r.factor === 2.5 && r.active === 'Y');
+  await refused('the same code', api('POST', '/units', { code, name: 'API test', kind: 'P' }), 'code', code);
+  await refused('a pack with a size', api('POST', '/units', { code: 'NOPE', name: 'x', kind: 'P', factor: 2 }), 'factor', 'pack');
+  await refused('no size', api('POST', '/units', { code: 'NOPE', name: 'x', kind: 'W' }), 'factor', 'above 0');
+  const { id: unitId, changedby: _, ...unit } = made;
+  const other = await good('changed', api('PUT', `/units/${unitId}`, { ...unit, factor: 3 }), (r) => r.factor === 3);
+  await refused('an old copy', api('PUT', `/units/${unitId}`, { ...unit, factor: 4 }), '', 'Someone else');
+  const none = await api('POST', '/units', { code: 'NOPE', name: 'x' }, { Authorization: `Bearer ${tokens.viewer}` });
+  ok('units: viewer adds none', none.status === 403, none);
+
+  // What an item converts to
+  const sku = `UNIT-${code}`;
+  await refused('an item in no such unit', api('POST', '/items', { sku, name: 'API test', unit: 'NOSUCH', price: 4 }), 'unit', 'NOSUCH');
+  await refused('sold in what it has none of', api('POST', '/items', { sku, name: 'API test', unit: 'EA', sellunit: 'BOX', price: 4 }), 'sellunit', 'BOX');
+  const item = await good('item added', api('POST', '/items', { sku, name: 'API test', unit: 'ea', price: 4 }), (r) => r.unit === 'EA' && r.sellunit === '');
+  const set = (lines, id = item.id) => api('PUT', `/items/${id}/units`, { lines });
+  await refused('its own unit', set([{ unit: 'EA', stockqty: 1 }]), 'line1', 'kept in');
+  await refused('one of the same kind', set([{ unit: 'BOX', stockqty: 12 }, { unit: 'DOZ', stockqty: 12 }]), 'line2', 'by themselves');
+  await refused('one twice', set([{ unit: 'BOX', stockqty: 12 }, { unit: 'box', stockqty: 10 }]), 'line2', 'twice');
+  await refused('nothing in it', set([{ unit: 'BOX' }]), 'line1', 'above 0');
+  await refused('a second length', set([{ unit: 'FT', stockqty: 2 }, { unit: 'IN', stockqty: 1 }]), 'line2', 'FT');
+  await good('conversions set', set([{ unit: 'box', stockqty: 12 }, { unit: 'KG', unitqty: 3, stockqty: 10 }]), (r) => r.lines.length === 2 && r.usable[0].unit === 'EA' && r.usable[0].stockqty === 1
+    && r.usable.find((u) => u.unit === 'BOX').stockqty === 12 && r.usable.find((u) => u.unit === 'KG').stockqty === 3.333333 && r.usable.some((u) => u.unit === 'LB') && !r.usable.some((u) => u.unit === 'FT'));
+  await good('for several items', api('GET', `/units/usable?items=${item.id}`), (r) => r.find((u) => u.unit === 'BOX').stockqty === 12 && r[0].stockunit === 'EA');
+  await refused('no list of items', api('GET', '/units/usable?items=1;2'), 'items', 'comma');
+  const convert = (qty, from, to) => api('GET', `/items/${item.id}/convert?${new URLSearchParams({ qty, from, to })}`);
+  for (const [qty, from, to, result] of [['2', 'BOX', 'EA', 24], ['30', '', 'box', 2.5], ['5', 'DOZ', 'BOX', 5], ['3', 'KG', '', 10], ['3000', 'G', 'EA', 10], ['1', 'EA', 'EA', 1], ['-1', 'BOX', 'EA', -12], ['1', 'EA', 'DOZ', 0.083333]]) {
+    await good(`${qty} ${from} to ${to}`, convert(qty, from, to), (r) => r.result === result);
+  }
+  await refused('a length', convert('1', 'FT', 'EA'), 'from', 'can\'t be counted in FT');
+  await refused('nothing to convert', convert('', 'BOX', 'EA'), 'qty', 'missing');
+  const { id: __, changedby: ___, ...now } = item;
+  const body = Object.fromEntries(['sku', 'name', 'unit', 'type', 'price', 'reorder', 'active', 'changed'].map((k) => [k, now[k]]));
+  const sold = await good('sold and bought in others', api('PUT', `/items/${item.id}`, { ...body, sellunit: 'box', buyunit: 'DOZ' }), (r) => r.sellunit === 'BOX' && r.buyunit === 'DOZ');
+  await refused('away with what it is sold in', set([]), '', 'BOX');
+
+  // Stock, buying and selling
+  await good('received by the box', api('POST', `/items/${item.id}/stock`, { kind: 'R', qty: 2, unit: 'BOX', unitcost: 24, date: day, ref: 'API TEST' }), (r) => r.onhand === 24 && r.cost === 2 && r.value === 48);
+  await refused('its unit changed', api('PUT', `/items/${item.id}`, { ...body, unit: 'KG', changed: sold.changed }), 'unit', 'already counted in EA');
+  await refused('received by the foot', api('POST', `/items/${item.id}/stock`, { kind: 'R', qty: 2, unit: 'FT', date: day }), 'unit', 'FT');
+  const po = await good('bought by the dozen', api('POST', '/purchase-orders', { vendid: vendor.id, date: day, ref: 'API TEST', lines: [{ sku, qty: 3, unit: 'doz', cost: 30 }] }), (r) => r.total === 90 && r.lines[0].unit === 'DOZ' && r.lines[0].qty === 3);
+  await good('1 of 3 dozen came', api('POST', `/purchase-orders/${po.id}/receive`, { date: day, ref: 'API TEST', lines: [{ qty: 1 }] }), (r) => r.goods === 30 && r.lines[0].unit === 'DOZ' && r.lines[0].qty === 1);
+  ok('units: 12 more', await onhand(item.id) === 36);
+  await good('the rest, through MCP', tool('receive_goods', { id: po.id, date: day, ref: 'API TEST', lines: [{ sku, qty: 2, unit: 'DOZ' }] }), (r) => r.goods === 60);
+  await good('all there, at the average', api('GET', `/items/${item.id}`), (r) => r.onhand === 60 && r.value === 138 && r.cost === 2.3);
+  await refused('ordered by the foot', api('POST', '/orders', { custid: cid, date: day, lines: [{ sku, qty: 1, unit: 'EA', price: 4 }, { sku, qty: 1, unit: 'FT', price: 4 }] }), 'line2', 'FT');
+  const order = await good('sold by the box and one by one', api('POST', '/orders', { custid: cid, date: day, ref: 'API TEST', lines: [{ sku, qty: 2, unit: 'BOX', price: 40 }, { sku, qty: 6, price: 4 }] }), (r) => r.total === 104 && r.lines.map((l) => l.unit).join() === 'BOX,EA');
+  await good('conversion changed', set([{ unit: 'BOX', stockqty: 10 }, { unit: 'KG', unitqty: 3, stockqty: 10 }]), (r) => r.usable.find((u) => u.unit === 'BOX').stockqty === 10);
+  await good('the order keeps its own', api('GET', `/orders/${order.id}/picking`), (r) => r.lines[0].leftqty === 2 && r.lines[0].unit === 'BOX' && r.lines[0].leftstock === 24 && r.lines[0].stockunit === 'EA' && r.lines[1].leftstock === 6);
+  await refused('which unit, in MCP', tool('ship_order', { id: order.id, date: day, lines: [{ sku, qty: 1 }] }), '', 'BOX and EA');
+  await good('half a box shipped', tool('ship_order', { id: order.id, date: day, lines: [{ sku, qty: 0.5, unit: 'box' }] }), (r) => r.lines.length === 1 && r.lines[0].qty === 0.5 && r.lines[0].unit === 'BOX');
+  ok('units: 6 fewer', await onhand(item.id) === 54);
+  const ship = await good('the rest shipped', api('POST', `/orders/${order.id}/ship`, { date: day, lines: [{ qty: 1.5 }, { qty: 6 }] }), (r) => r.lines.length === 2);
+  ok('units: 24 fewer', await onhand(item.id) === 30);
+  const invoice = await good('invoiced at the price of a box', api('POST', `/shipments/${ship.id}/invoice`, { date: day }), (r) => r.goods === 84 && r.lines[0].unit === 'BOX');
+  await good('voided, and back in stock', api('POST', `/invoices/${invoice.id}/credit`, { kind: 'V', date: day, reason: 'API test', restock: 'Y' }), (r) => r.owed === 0);
+  ok('units: 24 back', await onhand(item.id) === 54);
+
+  // Parts of a whole add up to it, however it is rounded
+  const byDozen = await good('kept by the dozen', api('POST', '/items', { sku: `DOZ-${code}`, name: 'API test', unit: 'DOZ', price: 48, type: 'M' }), (r) => r.unit === 'DOZ');
+  await good('5 dozen', api('POST', `/items/${byDozen.id}/stock`, { kind: 'R', qty: 60, unit: 'EA', unitcost: 1, date: day, ref: 'API TEST' }), (r) => r.onhand === 5 && r.cost === 12);
+  const few = await good('sold one by one', api('POST', '/orders', { custid: cid, date: day, ref: 'API TEST', lines: [{ sku: byDozen.sku, qty: 12, unit: 'EA', price: 4 }] }), (r) => r.total === 48);
+  for (const qty of [1, 1, 5, 4, 1]) await good(`${qty} of 12`, api('POST', `/orders/${few.id}/ship`, { date: day, lines: [{ qty }] }), (r) => r.lines[0].qty === qty);
+  ok('units: one dozen less', await onhand(byDozen.id) === 4, await onhand(byDozen.id));
+
+  // Making
+  await good('parts by the box', api('PUT', `/items/${byDozen.id}/parts`, { lines: [{ sku, qty: 0.5, unit: 'box' }] }), (r) => r[0].unit === 'BOX' && r[0].qty === 0.5 && r[0].stockunit === 'EA');
+  await refused('parts by the foot', api('PUT', `/items/${byDozen.id}/parts`, { lines: [{ sku, qty: 1, unit: 'FT' }] }), 'line1', 'FT');
+  const work = await good('work order for 24', api('POST', '/work-orders', { sku: byDozen.sku, qty: 24, unit: 'EA', date: day }), (r) => r.qty === 2 && r.unit === 'DOZ' && r.parts[0].need === 10 && r.parts[0].unit === 'EA');
+  await good('issued', api('POST', `/work-orders/${work.id}/issue`, { date: day }), (r) => r.cost === 23);
+  await good('finished', api('POST', `/work-orders/${work.id}/finish`, { date: day, qty: 2 }), (r) => r.status === 'D');
+  ok('units: used and made', await onhand(item.id) === 44 && await onhand(byDozen.id) === 6);
+
+  // What is used stays
+  const box = (await api('GET', '/units?search=BOX')).body.find((u) => u.code === 'BOX');
+  await refused('archiving BOX', api('POST', `/units/${box.id}/archive`), '', 'still items');
+  await refused('another kind for BOX', api('PUT', `/units/${box.id}`, { code: 'BOX', name: box.name, kind: 'C', factor: 12, active: 'Y', changed: box.changed }), 'kind', '');
+  await good('the unused one archived', api('POST', `/units/${unitId}/archive`), (r) => r.active === 'N' && r.factor === other.factor);
+  await good('the log tells', api('GET', `/items/${item.id}/notes`), (r) => r.rows.some((n) => n.text === 'Conversions changed') && r.rows.some((n) => n.label === 'Sold in' && n.now === 'BOX'));
+
+  // Put away: nothing in stock, and out of the lists
+  await api('PUT', `/items/${byDozen.id}/parts`, { lines: [] });
+  for (const id of [item.id, byDozen.id]) {
+    await good('emptied', api('POST', `/items/${id}/stock`, { kind: 'A', qty: -(await onhand(id)), date: day, ref: 'API TEST' }), (r) => r.onhand === 0);
+    await good('archived', api('POST', `/items/${id}/archive`), (r) => r.active === 'N');
+  }
+}
+
 // Roles: who may do what, and see which amounts
 async function access(admin, day, vendor, lamp) {
   const A = admin.auth;
@@ -297,10 +408,10 @@ async function access(admin, day, vendor, lamp) {
   const names = 'name contact phone email address city region postcode sku unit username ibmiuser about taxno ref carrier tracking'.split(' ');
   const full = JSON.stringify({
     ...Object.fromEntries(names.map((name) => [name, 'x'])), id: 1, party: 1, descr: 'customers', kind: 'A', type: 'A', active: 'Y', acctno: 1000, date: day,
-    creditlim: 1, taxrate: 1, terms: 1, invdays: 1, price: 1, reorder: 1, qty: 1, amount: 1, unitcost: 1, freight: 1, changed: '2026-01-01-00.00.00.000000', text: 'x', lines: [],
+    creditlim: 1, taxrate: 1, terms: 1, invdays: 1, price: 1, reorder: 1, qty: 1, amount: 1, unitcost: 1, freight: 1, changed: '2026-01-01-00.00.00.000000', text: 'x', lines: [], code: 'X', factor: 1, sellunit: '', buyunit: '',
   });
   for (const action of ['cust.save', 'vend.save', 'item.save', 'acct.add', 'acct.save', 'user.save', 'role.save', 'set.save', 'arch.set', 'inv.credit', 'user.code', 'token.end', 'item.stock', 'bom.save',
-    'entry.post', 'entry.reverse', 'order.save', 'order.cancel', 'order.release', 'ship.post', 'inv.post', 'inv.pay', 'po.save', 'po.cancel', 'rcpt.post', 'bill.post', 'bill.pay', 'work.add', 'work.issue', 'work.finish', 'work.cancel', 'note.add', 'note.remove']) {
+    'entry.post', 'entry.reverse', 'order.save', 'order.cancel', 'order.release', 'ship.post', 'inv.post', 'inv.pay', 'po.save', 'po.cancel', 'rcpt.post', 'bill.post', 'bill.pay', 'work.add', 'work.issue', 'work.finish', 'work.cancel', 'unit.save', 'itun.save', 'note.add', 'note.remove']) {
     const [got] = await db.query('CALL KLAPI(?, ?, ?)', [nobody.id, action, full]);
     ok(`no roles, RPG ${action}`, got.ok === 'N' && /roles don't let you/.test(got.message), got);
   }
@@ -313,7 +424,7 @@ async function access(admin, day, vendor, lamp) {
   ok('role saved as asked', sees.rights.length === 13 && sees.rights.every((code) => code.endsWith('.see')), sees);
   const looker = await newUser(sees.name);
   const L = looker.auth;
-  for (const name of ['summary', 'customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries']) {
+  for (const name of ['summary', 'customers', 'vendors', 'items', 'units', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries']) {
     const { status, body } = await call(L, 'GET', `/api/${name}`);
     ok(`no amounts in ${name}`, status === 200 && amountsIn(body).length === 0, amountsIn(body).slice(0, 5));
     for (const row of (Array.isArray(body) ? body.slice(0, 3) : [])) {
@@ -373,7 +484,7 @@ async function access(admin, day, vendor, lamp) {
   const T = { Authorization: `Bearer ${(await call(maker.auth, 'POST', '/api/tokens', { name: 't' })).body.token}` };
   const toolList = async () => (await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools;
   const before = await toolList();
-  ok('tools by right', before.map((t) => t.name).join() === 'overview,find,get,notes,notes_for_me' && before[1].inputSchema.properties.what.enum.join() === 'items', before);
+  ok('tools by right', before.map((t) => t.name).join() === 'overview,find,get,notes,notes_for_me,convert' && before[1].inputSchema.properties.what.enum.join() === 'items,units', before);
   const find = await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { what: 'items' } } });
   ok('no amounts for AI', amountsIn(JSON.parse(find.body.result.content[0].text)).length === 0 && !find.body.result.isError, find);
   const other = await call(T, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find', arguments: { what: 'customers' } } });
@@ -727,7 +838,7 @@ async function tests() {
   const day = (await keep('/session')).today;
   await keep('/summary');
   const looks = async () => {
-    for (const name of ['customers', 'vendors', 'items', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries', 'users', 'roles']) {
+    for (const name of ['customers', 'vendors', 'items', 'units', 'orders', 'shipments', 'invoices', 'purchase-orders', 'receipts', 'bills', 'work-orders', 'accounts', 'entries', 'users', 'roles']) {
       const list = await keep(`/${name}`);
       ok(`${name} listed`, list.length > 0, list);
       for (const row of list.slice(0, 6)) {
@@ -736,6 +847,7 @@ async function tests() {
       }
     }
     for (const item of samples['/items']) { await keep(`/items/${item.id}/movements`); await keep(`/items/${item.id}/parts`); }
+    for (const item of samples['/items'].slice(0, 6)) ok('its own unit first', (await keep(`/items/${item.id}/units`)).usable[0].unit === item.unit);
     for (const name of ['receivables', 'payables', 'balances']) await keep(`/${name}`);
   };
 
@@ -885,6 +997,7 @@ async function tests() {
   ok('stocked item isn\'t archived', (await call(A, 'POST', `/api/items/${lamp.id}/archive`)).status === 422);
   ok('account in use isn\'t archived', (await call(A, 'POST', '/api/accounts/1000/archive')).status === 422);
 
+  await units(admin, token2, day, vendor, first((await call(A, 'GET', '/api/customers')).body).id);
   await access(admin, day, vendor, lamp);
   await settings(admin);
   await mcp(admin, viewer, token2, day, vendor, lamp);

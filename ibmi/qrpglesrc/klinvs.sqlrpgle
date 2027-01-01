@@ -510,10 +510,10 @@ dcl-proc putBack;
   dcl-s i     int(10);
 
   exec sql declare backlist cursor for
-    select l.itemid, s.qty, s.cost
+    select l.itemid, s.stockqty, s.cost
       from klshipln s
       join klordln l on l.orderid = s.orderid and l.lineno = s.lineno
-     where s.shipid = :shipid
+     where s.shipid = :shipid and s.stockqty > 0
      order by s.lineno
      for read only;
   exec sql open backlist;

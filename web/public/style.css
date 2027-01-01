@@ -96,19 +96,20 @@ main { padding: 0 1.2rem 4rem; }
 .chip i { color: var(--soft); font-style: normal; }
 .chip button { border: 0; background: none; padding: 0 .35rem; color: var(--soft); font-size: .85rem; }
 .chip button:hover { color: var(--bad); }
-#found { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; margin: 0; padding: .35rem; list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgb(0 0 0 / .22); max-height: 60vh; overflow-y: auto; }
-#found li { display: flex; align-items: center; gap: .3rem; padding: .36rem .5rem; border-radius: 5px; cursor: pointer; padding-left: 2rem; }
-#found li:has(> button) { padding-left: .4rem; }
-#found li.under { padding-left: 3.2rem; }
-#found li[aria-selected=true], #found li:hover { background: var(--hover); }
-#found li > button { border: 0; background: none; padding: .1rem .3rem; color: var(--soft); }
-#found li > button.open .icon { transform: rotate(90deg); }
-#found small { color: var(--soft); margin-left: .5rem; }
-#found span .icon { color: var(--soft); margin-right: .35rem; }
+.found { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; margin: 0; padding: .35rem; list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgb(0 0 0 / .22); max-height: 60vh; overflow-y: auto; }
+.found li { display: flex; align-items: center; gap: .3rem; padding: .36rem .5rem; border-radius: 5px; cursor: pointer; padding-left: 2rem; }
+.found li:has(> button) { padding-left: .4rem; }
+.found li.under { padding-left: 3.2rem; }
+.found li[aria-selected=true], .found li:hover { background: var(--hover); }
+.found li > button { border: 0; background: none; padding: .1rem .3rem; color: var(--soft); }
+.found li > button.open .icon { transform: rotate(90deg); }
+.found small { color: var(--soft); margin-left: .5rem; }
+.found span .icon { color: var(--soft); margin-right: .35rem; }
 .finder { position: static; align-self: stretch; display: flex; }
 .finder > button { border: 0; border-left: 1px solid var(--line); border-radius: 0 7px 7px 0; padding: 0 .7rem; color: var(--soft); }
 .finder > .menu { left: 0; right: 0; top: calc(100% + 4px); padding: .8rem 1rem; max-height: 72vh; overflow-y: auto; }
 .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.columns.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .columns h3 { font-size: .92rem; margin: 0 0 .4rem; display: flex; gap: .4rem; align-items: center; }
 .columns > div:nth-child(1) h3 .icon { color: var(--accent); } .columns > div:nth-child(2) h3 .icon { color: var(--good); } .columns > div:nth-child(3) h3 .icon { color: var(--warn); }
 .columns .part { border-top: 1px solid var(--line); padding: .25rem 0; }
@@ -131,6 +132,15 @@ main { padding: 0 1.2rem 4rem; }
 .rules { display: grid; gap: .5rem; margin-bottom: .7rem; }
 .rule { display: grid; grid-template-columns: 1.2fr 1fr 1.4fr auto; gap: .5rem; }
 .match select { width: auto; }
+
+/* A list inside a record */
+.subpanel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1.2rem; margin-bottom: .6rem; }
+.subpanel .searchbox { flex: 1 1 280px; max-width: 560px; }
+.sublist .nothing { padding: 1.5rem; }
+.sublist .list td:not(:first-child) a { color: var(--accent); font-weight: inherit; }
+/* The menus of its search box may be longer than the sheet */
+.sheet:has(.subpanel) { overflow: visible; }
+.ribbon { border-top-right-radius: 10px; }
 
 /* The list */
 .list.busy { opacity: .6; }
@@ -189,9 +199,9 @@ a.stat:hover { background: var(--hover); text-decoration: none; }
 .sheet label.field { display: grid; grid-template-columns: 150px minmax(0, 1fr); column-gap: .8rem; align-items: center; }
 .sheet label.field > span { margin: 0; font-size: .94rem; }
 .sheet label.field > small { grid-column: 2; padding-left: .5rem; font-size: .82rem; }
-.sheet .fields input:not([type=checkbox]), .sheet .fields select, .sheet table.edit input { border-color: transparent transparent var(--line); border-radius: 4px 4px 0 0; padding-inline: .5rem; }
-.sheet .fields input:not([type=checkbox]):hover, .sheet .fields select:hover, .sheet table.edit input:hover { border-bottom-color: var(--accent); }
-.sheet .fields input:not([type=checkbox]):focus, .sheet .fields select:focus, .sheet table.edit input:focus { outline: 0; border-bottom-color: var(--accent); box-shadow: 0 1px var(--accent); }
+.sheet .fields input:not([type=checkbox]), .sheet .fields select, .sheet table.edit :is(input, select) { border-color: transparent transparent var(--line); border-radius: 4px 4px 0 0; padding-inline: .5rem; }
+.sheet .fields input:not([type=checkbox]):hover, .sheet .fields select:hover, .sheet table.edit :is(input, select):hover { border-bottom-color: var(--accent); }
+.sheet .fields input:not([type=checkbox]):focus, .sheet .fields select:focus, .sheet table.edit :is(input, select):focus { outline: 0; border-bottom-color: var(--accent); box-shadow: 0 1px var(--accent); }
 .sheet .fields input[readonly] { border-color: transparent; background: none; }
 .sheet input[aria-invalid=true] { border-color: var(--bad) !important; }
 .tabs > [role=tablist] { display: flex; gap: .2rem; border-bottom: 1px solid var(--line); margin: 0 -1.8rem .9rem; padding: 0 1.8rem; overflow-x: auto; }
@@ -305,6 +315,7 @@ label.field > small { color: var(--soft); }
 table.edit td { padding: .3rem .5rem; }
 table.edit input { min-width: 6.5rem; }
 table.edit td.what { min-width: 13rem; }
+table.edit td.unit { min-width: 9rem; }
 table.edit tr.bad td { background: var(--bad-back); }
 .pick { position: relative; }
 .pick ul { position: fixed; z-index: 20; margin: 2px 0 0; padding: .25rem; list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .2); max-height: 260px; overflow-y: auto; min-width: 260px; }

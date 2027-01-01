@@ -1,0 +1,98 @@
+     A* Keel: units of measure.  Compile with CHRID(*JOBCCSID).
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CHGINPDFT(LC)
+     A                                      CA03(03)
+     A                                      CA12(12)
+     A          R UNSFL                     SFL
+     A            SID            9S 0H
+     A            SERR           1A  H
+     A            SOPT           1A  B  8  3DSPATR(UL)
+     A  40                                  DSPATR(RI PC)
+     A            SCODE          6A  O  8  6
+     A            SNAME         30A  O  8 15
+     A            SKIND          8A  O  8 48
+     A            SSIZE         20A  O  8 58
+     A          R UNCTL                     SFLCTL(UNSFL)
+     A                                      SFLSIZ(0014)
+     A                                      SFLPAG(0013)
+     A                                      OVERLAY
+     A                                      CA06(06)
+     A                                      CA09(09)
+     A                                      SFLCSRRRN(&CSRRRN)
+     A  31                                  SFLDSP
+     A N32                                  SFLDSPCTL
+     A  32                                  SFLCLR
+     A  33                                  SFLEND(*MORE)
+     A            TOPREC         4S 0H      SFLRCDNBR
+     A            CSRRRN         5S 0H
+     A                                  1  3'KLUNITR'
+     A                                  1 29'Keel - Units of measure'
+     A                                      COLOR(WHT)
+     A                                  3  3'Search . . . . . . .'
+     A            CSEARCH       30A  B  3 25DSPATR(UL)
+     A                                  4  3'Type options, press Enter.'
+     A                                      COLOR(BLU)
+     A                                  5  5'2=Change  3=Archive  5=Display'
+     A                                      COLOR(BLU)
+     A                                  7  2'Opt'
+     A                                      COLOR(WHT)
+     A                                  7  6'Unit'
+     A                                      COLOR(WHT)
+     A                                  7 15'Name'
+     A                                      COLOR(WHT)
+     A                                  7 48'Kind'
+     A                                      COLOR(WHT)
+     A                                  7 58'Size'
+     A                                      COLOR(WHT)
+     A          R FOOT
+     A                                 22  3'F3=Exit   F6=Add   F9=Archived'
+     A                                      COLOR(BLU)
+     A                                 22 37'F12=Cancel'
+     A                                      COLOR(BLU)
+     A            FMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)
+     A          R UNPNL
+     A                                  1  3'KLUNITR'
+     A            PTITLE        24A  O  1 29COLOR(WHT)
+     A                                  3  3'Unit  . . . .'
+     A            PCODE          6A  B  3 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  70                                  DSPATR(RI PC)
+     A                                  3 38'Such as DOZ'
+     A                                  4  3'Name  . . . .'
+     A            PNAME         30A  B  4 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  71                                  DSPATR(RI PC)
+     A                                  6  3'Kind  . . . .'
+     A            PKIND          1A  B  6 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  72                                  DSPATR(RI PC)
+     A                                  6 38'C=Count W=Weight L=Length A=Area'
+     A                                  8  3'Size  . . . .'
+     A            PFACT         17Y10B  8 18EDTCDE(3)
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  73                                  DSPATR(RI PC)
+     A                                  8 38'For a count: how many'
+     A                                 13  3'Active  . . .'
+     A            PACTIVE        1A  B 13 18
+     A N50                                  DSPATR(UL)
+     A  50                                  DSPATR(PR)
+     A  74                                  DSPATR(RI PC)
+     A                                 13 38'Y or N'
+     A                                  7 38'V=Volume T=Time P=Pack'
+     A                                  9 38'Weight: how many grams'
+     A                                 10 38'Length: millimeters. Area: cm2'
+     A                                 11 38'Volume: milliliters. Time: minutes'
+     A                                 12 38'Pack: 0. It is set for each item'
+     A  51                             15  3'Last changed.'
+     A  51        PCHG          52A  O 15 18
+     A            PKEYS         60A  O 22  3COLOR(BLU)
+     A            PMSG          76A  O 23  3
+     A  61                                  COLOR(RED)
+     A N61                                  COLOR(WHT)

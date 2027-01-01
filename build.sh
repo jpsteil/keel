@@ -3,8 +3,8 @@
 # KEEL_LIB says otherwise, here or in a file keel.env next to this one.
 #   sh build.sh            everything
 #   sh build.sh KLITEMS KLITEMD KLITEMR    only these
-# Tables are made only when they aren't there. klrole, klarch, klset, klcred and
-# klcomp also add columns to older tables, once. Nothing is ever deleted.
+# Tables are made only when they aren't there. klrole, klarch, klset, klcred,
+# klunit and klcomp also add columns to older tables, once. Nothing is ever deleted.
 # KEEL_MAIN is the main company's library, when this one is for another company:
 # see company.sh. The source is always the main one's.
 # It stops at the first failure and shows the end of the log.
@@ -108,9 +108,11 @@ tables klset    KLSETACX1
 tables klcred   KLCREDX1
 [ "$lib" = "$main" ] && tables klcomp KLCOMPX1
 tables klnote   KLLOGX1
+tables klunit   KLITUNITX1
 procedures klrights
 procedures klenter
 procedures klnotev
+procedures klunitv
 
 service KLUSERS *NONE 'Keel: users'
 service KLNOTES *CHG  'Keel: notes and the log' "KLUSERS"
@@ -118,14 +120,15 @@ service KLARCHS *NONE 'Keel: archiving' "KLUSERS KLNOTES"
 service KLSETS  *NONE 'Keel: company settings' "KLUSERS"
 service KLCUSTS *NONE 'Keel: customers' "KLUSERS KLARCHS KLSETS KLNOTES"
 service KLACCTS *CHG  'Keel: accounting' "KLUSERS KLARCHS KLNOTES"
-service KLITEMS *CHG  'Keel: items and stock' "KLUSERS KLACCTS KLARCHS KLSETS KLNOTES"
-service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLUNITS *CHG  'Keel: units of measure' "KLUSERS KLARCHS KLNOTES"
+service KLITEMS *CHG  'Keel: items and stock' "KLUNITS KLUSERS KLACCTS KLARCHS KLSETS KLNOTES"
+service KLORDRS *CHG  'Keel: sales orders and shipments' "KLUNITS KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
 service KLINVS  *CHG  'Keel: invoices and payments' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
-service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLWORKS *CHG  'Keel: parts lists and work orders' "KLUNITS KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
 service KLVENDS *NONE 'Keel: vendors' "KLUSERS KLARCHS KLNOTES"
-service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
+service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUNITS KLUSERS KLACCTS KLITEMS KLSETS KLNOTES"
 service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS KLSETS KLNOTES"
-service KLAPI   *CHG  'Keel: the way in for the web' "KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS KLARCHS KLSETS KLNOTES" KEELAPI
+service KLAPI   *CHG  'Keel: the way in for the web' "KLUNITS KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS KLARCHS KLSETS KLNOTES" KEELAPI
 procedures klapi
 procedures klcust_save
 
@@ -136,6 +139,8 @@ screen KLJRNLD  'Keel: journal entry screens'
 screen KLTRBALD 'Keel: trial balance screen'
 screen KLPICKD  'Keel: F4 window for choosing'
 screen KLITEMD  'Keel: item and stock screens'
+screen KLUNITD  'Keel: units of measure screens'
+screen KLITUND  'Keel: units of an item screen'
 screen KLBOMD   'Keel: parts list screen'
 screen KLORDRD  'Keel: sales order screens'
 screen KLSHIPD  'Keel: shipment screens'
@@ -161,6 +166,8 @@ program KLACCTR  'Keel: account screens program'
 program KLJRNLR  'Keel: journal entry screens program'
 program KLTRBALR 'Keel: trial balance program'
 program KLPICKR  'Keel: F4 window for choosing'
+program KLUNITR  'Keel: units of measure screens program'
+program KLITUNR  'Keel: units of an item screen program'
 program KLBOMR   'Keel: parts list screen program'
 program KLITEMR  'Keel: item and stock screens program'
 program KLORDRR  'Keel: sales order screens program'

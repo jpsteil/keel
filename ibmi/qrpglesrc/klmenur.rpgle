@@ -26,9 +26,9 @@ dcl-ds ind len(99) qualified;
   change    ind pos(9);
   cancel    ind pos(12);
   badChoice ind pos(40);
-  may       ind pos(51) dim(19);      // in the order of numbers, below
+  may       ind pos(51) dim(20);      // in the order of numbers, below
   unread    ind pos(71);              // there are notes for you
-  others    ind pos(70);              // there are other companies to go to
+  others    ind pos(78);              // there are other companies to go to
   heading   ind pos(72) dim(6);       // a system with something in it
 end-ds;
 
@@ -40,7 +40,7 @@ dcl-s i      int(10);
 dcl-s number int(10);
 dcl-s place  int(10);
 dcl-s system int(10);
-dcl-s numbers int(10) dim(19);        // the first digit is the system
+dcl-s numbers int(10) dim(20);        // the first digit is the system
 dcl-s unread int(10);
 
 dcl-pr customers extpgm('KLCUSTR') end-pr;
@@ -48,6 +48,7 @@ dcl-pr accounts  extpgm('KLACCTR') end-pr;
 dcl-pr entries   extpgm('KLJRNLR') end-pr;
 dcl-pr balances  extpgm('KLTRBALR') end-pr;
 dcl-pr items     extpgm('KLITEMR') end-pr;
+dcl-pr units     extpgm('KLUNITR') end-pr;
 dcl-pr orders    extpgm('KLORDRR') end-pr;
 dcl-pr shipments extpgm('KLSHIPR') end-pr;
 dcl-pr invoices  extpgm('KLINVR') end-pr;
@@ -69,7 +70,8 @@ numbers = %list(11: 12:                             // Sales
                 31: 32: 33:                         // Inventory
                 41:                                 // Manufacturing
                 51: 52: 53: 54: 55: 56: 57:         // Accounting
-                61: 62: 63: 64);                    // Settings
+                61: 62: 63: 64:                     // Settings
+                34);                                // Inventory again
 
 // The very first person to open Keel is its administrator
 result = user_first();
@@ -101,6 +103,7 @@ dow *on;
   ind.may(17) = user_can('admin');
   ind.may(18) = ind.may(17);
   ind.may(19) = ind.may(17);
+  ind.may(20) = ind.may(5);
   // A system with nothing in it for you has no heading
   ind.heading = *off;
   for i = 1 to %elem(numbers);
@@ -186,6 +189,8 @@ dow *on;
       shipments();
     when number = 33;
       receipts();
+    when number = 34;
+      units();
     when number = 41;
       workOrders();
     when number = 51;

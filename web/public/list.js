@@ -2,11 +2,13 @@
 // and saved searches, all of which can be used together. The API does the
 // searching, so it is over everything, not only what is on the screen.
 
-import { me, page, h, icon, dropdown, tag, get, post, call, can, FORMATS, isHidden, dialog, ApiError } from './ui.js';
+import { me, page, h, icon, dropdown, tag, get, post, call, can, FORMATS, isHidden, mayOpen, table, dialog, ApiError } from './ui.js';
 import { VIEWS } from './views.js';
 import { show, say, act, link, stay, setWalk, oops } from './shell.js';
 
 const PAGE = 80;
+// For a list inside a record
+const FEW = 10;
 const PARTS = { year: 'Year', quarter: 'Quarter', month: 'Month', day: 'Day' };
 const HOW = {
   text: { has: 'contains', hasnt: 'doesn\'t contain', is: 'is', isnt: 'is not' },
@@ -36,12 +38,13 @@ function periods() {
 // The values of one facet add up. It is all in the page's address, so that
 // Back, bookmarks and links work
 class Search {
-  constructor(name) {
+  constructor(name, view = VIEWS[name], ask = (where, more) => get(`/lists/${name}`, { where: where.length && JSON.stringify(where), ...more })) {
     this.name = name;
-    this.view = VIEWS[name];
+    this.view = view;
+    this.ask = ask;
     this.fields = Object.fromEntries(Object.entries(this.view.fields).filter(([, f]) => can(f.needs)));
     this.filters = this.view.filters.flat();
-    this.read(location.hash.split('?')[1] || this.favourites().find((one) => one.main)?.query || '');
+    this.read(view.inside ? '' : location.hash.split('?')[1] || this.favourites().find((one) => one.main)?.query || '');
   }
 
   read(query) {
@@ -159,19 +162,21 @@ class Search {
   }
 
   // Saved searches. They came with who is signed in
-  favourites() { return me.searches.filter((one) => one.list === this.name); }
+  favourites() { return this.view.inside ? [] : me.searches.filter((one) => one.list === this.name); }
 }
 
 // ---- The search box ---------------------------------------------
 
+let boxes = 0;
 function searchBox(search, changed) {
+  const listId = `found${boxes += 1}`;
   const chips = h('div', { class: 'chips' });
-  const list = h('ul', { role: 'listbox', id: 'found', hidden: true, 'aria-label': 'Where to search' });
+  const list = h('ul', { role: 'listbox', id: listId, class: 'found', hidden: true, 'aria-label': 'Where to search' });
   let found = [];
   let at = 0;
   let turn = 0;
   const input = h('input', {
-    type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'found', 'aria-autocomplete': 'list', 'aria-label': 'Search', placeholder: 'Search…', autocomplete: 'off', maxlength: 40,
+    type: 'text', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-autocomplete': 'list', 'aria-label': 'Search', placeholder: 'Search…', autocomplete: 'off', maxlength: 40,
     oninput: suggest,
     onblur: () => { list.hidden = true; },
     onfocus: () => { if (input.value.trim()) suggest(); },
@@ -204,7 +209,7 @@ function searchBox(search, changed) {
   }
   function drawFound() {
     found.forEach((one, i) => {
-      one.node = h('li', { role: 'option', id: `found${i}`, class: one.under ? 'under' : undefined, onmousedown: (e) => { e.preventDefault(); if (e.target.closest('button')) expand(one); else take(one); } },
+      one.node = h('li', { role: 'option', id: `${listId}-${i}`, class: one.under ? 'under' : undefined, onmousedown: (e) => { e.preventDefault(); if (e.target.closest('button')) expand(one); else take(one); } },
         one.expand && h('button', { type: 'button', tabindex: -1, 'aria-label': 'Show which there are', class: one.open ? 'open' : undefined }, icon('right')), h('span', {}, one.say));
     });
     list.replaceChildren(...found.map((one) => one.node));
@@ -241,7 +246,7 @@ function searchBox(search, changed) {
       one.open = false;
       found = found.filter((x) => x.under !== one);
     } else {
-      const { groups } = await get(`/lists/${search.name}`, { group: name, where: JSON.stringify([[[name, 'has', typed]]]) }).catch(() => ({ groups: [] }));
+      const { groups } = await search.ask([[[name, 'has', typed]]], { group: name }).catch(() => ({ groups: [] }));
       if (mine !== turn) return;
       one.open = true;
       const under = groups.slice(0, 8).map((g) => ({ under: one, say: [g.key || 'None', h('small', {}, String(g.count))], take: () => search.addField(name, 'is', g.key) }));
@@ -267,7 +272,7 @@ function searchBox(search, changed) {
       opened.delete('save');
       update();
     };
-    return h('div', { class: 'columns' },
+    return h('div', { class: `columns ${search.view.inside ? 'two' : ''}` },
       h('div', {}, h('h3', {}, icon('filter'), 'Filters'),
         search.view.filters.map((group) => h('div', { class: 'part' }, group.map((f) => tick(f.label, search.hasFilter(f.id), () => search.toggleFilter(f.id))))),
         (search.view.dates || []).map((d) => h('div', { class: 'part' }, more(`d${d}`, search.fields[d].label, periods().map((group) => h('div', { class: 'part' }, group.map((p) => tick(periodName(p), search.hasField(d, p), () => search.toggleField(d, p)))))))),
@@ -276,7 +281,7 @@ function searchBox(search, changed) {
         search.view.groups.map((g) => (search.fields[g].type === 'date'
           ? more(`g${g}`, search.fields[g].label, Object.entries(PARTS).map(([part, text]) => tick(text, search.groups.includes(`${g}:${part}`), () => search.toggleGroup(`${g}:${part}`))))
           : tick(search.fields[g].label, search.groups.includes(g), () => search.toggleGroup(g))))),
-      h('div', {}, h('h3', {}, icon('star'), 'Favourites'),
+      !search.view.inside && h('div', {}, h('h3', {}, icon('star'), 'Favourites'),
         saved.map((one) => h('div', { class: 'saved' },
           h('button', { type: 'button', onclick: () => { search.read(one.query); close(); update(); } }, one.name, one.main && h('small', {}, 'Default')),
           h('button', { type: 'button', class: 'plain', 'aria-label': `Remove ${one.name}`, title: 'Remove', onclick: async () => {
@@ -284,7 +289,7 @@ function searchBox(search, changed) {
             update();
           } }, icon('close')))),
         more('save', 'Save this search', h('div', { class: 'keep' }, name, h('label', {}, main, 'Use it when the list opens'), h('button', { type: 'button', class: 'main', onclick: save }, 'Save')))));
-  }, { name: 'Filters, groups and favourites', cls: 'finder', wide: true });
+  }, { name: search.view.inside ? 'Filters and groups' : 'Filters, groups and favourites', cls: 'finder', wide: true });
 
   const cross = (text, onclick) => h('button', { type: 'button', 'aria-label': `Remove ${text}`, onclick: () => { onclick(); update(); input.focus(); } }, icon('close'));
   function draw() {
@@ -349,6 +354,7 @@ function custom(search, done) {
 function shown(col, row) {
   const v = row[col.name];
   if (col.value) { const got = col.value(row); return got && tag(...got); }
+  if (col.text) return col.text(row);
   if (col.none && !v) return tag(...col.none);
   if (col.tag) return tag(col.options[v] || v, col.tag[v]);
   if (v === null || v === undefined) return '';
@@ -366,12 +372,20 @@ function download(name, cols, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-export async function listPage(name) {
-  const search = new Search(name);
-  const { view } = search;
+// The rows of a search, with its pages. To gives where a row leads, if
+// anywhere. Moved is for when it was sorted or the page was turned. Foot is
+// a last line for while nothing is searched for
+function lister(search, { size = PAGE, to, moved = () => {}, foot, pick = true }) {
+  const { name, view, ask } = search;
   const key = view.key || 'id';
   const { signal } = page.gone;
-  const to = view.link || ((r) => `${name}/${r[key]}`);
+  const before = pick ? 1 : 0;
+  // Inside a record it is said there, as the rest of the page is fine
+  const failed = !view.inside ? oops : (error) => {
+    box.classList.remove('busy');
+    box.querySelector(':scope > .note')?.remove();
+    box.prepend(h('p', { class: 'note bad', role: 'alert' }, error instanceof ApiError ? error.message : 'The list could not be read.'));
+  };
   const archiving = view.right && (view.archive || `${view.right}.archive`);
   const cols = view.columns.map((c) => (Array.isArray(c) ? c : [c, {}])).map(([field, more]) => ({ name: field, ...view.fields[field], ...more }))
     .filter((c) => can(c.needs));
@@ -384,21 +398,19 @@ export async function listPage(name) {
   let turn = 0;
   let total = 0;
 
-  const ask = (where, more) => get(`/lists/${name}`, { where: where.length && JSON.stringify(where), ...more });
-
   // ---- Rows
   const amounts = (sums) => cols.slice(lead).map((c) => h('td', { class: FORMATS[c.format] ? 'num' : undefined }, c.sum && !isHidden(sums[c.name]) ? FORMATS[c.format].format(sums[c.name]) : ''));
   function rowOf(row) {
     const tick = h('input', { type: 'checkbox', 'aria-label': `Choose ${row[cols[0].name]}`, onchange: () => { choose(tr, tick.checked); } });
-    const href = `#/${to(row)}`;
-    const tr = h('tr', { class: 'link', 'data-id': String(row[key]), onclick: (e) => { if (!e.target.closest('a, input, .tick')) { remember(); location.hash = href; } } },
-      h('td', { class: 'tick', onclick: (e) => { if (e.target !== tick) { tick.checked = !tick.checked; choose(tr, tick.checked); } } }, tick),
-      cols.map((c, i) => h('td', { class: [FORMATS[c.format] && 'num', c.wide && 'wide'].filter(Boolean).join(' ') || undefined }, i ? shown(c, row) : h('a', { href, onclick: remember }, shown(c, row) || 'Open'))));
+    const href = to(row);
+    const tr = h('tr', { class: href ? 'link' : undefined, 'data-id': String(row[key]), onclick: (e) => { if (href && !e.target.closest('a, input, .tick')) { remember(); location.hash = href; } } },
+      pick && h('td', { class: 'tick', onclick: (e) => { if (e.target !== tick) { tick.checked = !tick.checked; choose(tr, tick.checked); } } }, tick),
+      cols.map((c, i) => h('td', { class: [FORMATS[c.format] && 'num', c.wide && 'wide'].filter(Boolean).join(' ') || undefined }, i || !href ? shown(c, row) : h('a', { href, onclick: remember }, shown(c, row) || 'Open'))));
     tr.row = row;
     tr.tick = tick;
     return tr;
   }
-  const remember = () => { if (!view.link) setWalk(name, [...box.querySelectorAll('tr[data-id]')].map((tr) => tr.dataset.id)); };
+  const remember = () => { if (!view.link && !view.inside) setWalk(name, [...box.querySelectorAll('tr[data-id]')].map((tr) => tr.dataset.id)); };
 
   // The rows of a group, or the groups in it
   async function inside(where, groups, depth, skip = 0) {
@@ -406,19 +418,19 @@ export async function listPage(name) {
       const got = await ask(where, { group: groups[0] });
       return got.groups.map((g) => groupRow(g, where, groups, depth));
     }
-    const got = await ask(where, { sort: search.sort, most: String(PAGE), skip: String(skip) });
+    const got = await ask(where, { sort: search.sort, most: String(size), skip: String(skip) });
     const rows = got.rows.map(rowOf);
     const left = got.count - skip - rows.length;
     if (left > 0) {
-      const next = h('tr', { class: 'next' }, h('td', { colspan: cols.length + 1 }, h('button', { type: 'button', class: 'plain', onclick: async () => {
+      const next = h('tr', { class: 'next' }, h('td', { colspan: cols.length + before }, h('button', { type: 'button', class: 'plain', onclick: async () => {
         const mine = turn;
         try {
-          const added = await inside(where, [], depth, skip + PAGE);
+          const added = await inside(where, [], depth, skip + size);
           if (mine !== turn || !next.isConnected) return;
           next.kids = added;
           next.after(...added);
           next.hidden = true;
-        } catch (error) { oops(error); }
+        } catch (error) { failed(error); }
       } }, `Show more (${left} left)`)));
       rows.push(next);
     }
@@ -441,8 +453,8 @@ export async function listPage(name) {
         kids = got;
         tr.after(...kids);
         button.setAttribute('aria-expanded', 'true');
-      } catch (error) { oops(error); } finally { busy = false; }
-    } }, h('td', { colspan: lead + 1 }, button), amounts(g.sums));
+      } catch (error) { failed(error); } finally { busy = false; }
+    } }, h('td', { colspan: Math.max(1, lead + before) }, button), amounts(g.sums));
     const drop = (rows) => { for (const one of rows) { one.shut?.(); if (one.kids) drop(one.kids); if (one.tick?.checked) choose(one, false); one.remove(); } };
     tr.shut = () => { if (kids) { drop(kids); kids = null; button.setAttribute('aria-expanded', 'false'); } };
     return tr;
@@ -498,7 +510,7 @@ export async function listPage(name) {
   function head() {
     const sorted = search.sort.replace('-', '');
     return h('thead', {}, h('tr', {},
-      h('th', { class: 'tick' }, h('input', { type: 'checkbox', 'aria-label': 'Choose all on this page', onchange: (e) => { const on = e.target.checked; for (const tr of box.querySelectorAll('tr[data-id]')) choose(tr, on); } })),
+      pick && h('th', { class: 'tick' }, h('input', { type: 'checkbox', 'aria-label': 'Choose all on this page', onchange: (e) => { const on = e.target.checked; for (const tr of box.querySelectorAll('tr[data-id]')) choose(tr, on); } })),
       cols.map((c) => h('th', { class: FORMATS[c.format] ? 'num' : undefined, 'aria-sort': c.name === sorted && (search.sort[0] === '-' ? 'descending' : 'ascending') },
         view.fields[c.name] ? h('button', { type: 'button', class: 'plain', onclick: () => {
           search.sort = c.name === sorted && search.sort[0] !== '-' ? `-${c.name}` : c.name;
@@ -510,7 +522,7 @@ export async function listPage(name) {
     const mine = (turn += 1);
     box.classList.add('busy');
     const grouped = search.groups.length > 0;
-    const got = await ask(search.where(), grouped ? { group: search.groups[0] } : { sort: search.sort, most: String(PAGE), skip: String(search.skip) });
+    const got = await ask(search.where(), grouped ? { group: search.groups[0] } : { sort: search.sort, most: String(size), skip: String(search.skip) });
     if (mine !== turn || signal.aborted) return;
     if (!grouped && !got.rows.length && search.skip) { search.skip = 0; changed(); return; }
     box.classList.remove('busy');
@@ -520,13 +532,26 @@ export async function listPage(name) {
     const lines = grouped ? got.groups.map((g) => groupRow(g, search.where(), search.groups, 0)) : got.rows.map(rowOf);
     const searching = search.facets.length > 0;
     box.replaceChildren(lines.length
-      ? h('div', { class: 'scroll' }, h('table', {}, head(), h('tbody', {}, lines), lead < cols.length && total > 1 && h('tfoot', {}, h('tr', {}, h('td', { colspan: lead + 1 }), amounts(got.sums)))))
+      ? h('div', { class: 'scroll' }, h('table', {}, head(), h('tbody', {}, lines),
+        foot && !searching && !grouped ? h('tfoot', {}, foot(cols.length)) : lead > 0 && lead < cols.length && total > 1 && h('tfoot', {}, h('tr', {}, h('td', { colspan: lead + before }), amounts(got.sums)))))
       : h('div', { class: 'nothing' }, h('p', {}, searching ? 'Nothing matches that search.' : 'There is nothing here yet.'), searching && act('Clear the search', () => { search.clear(); finder.draw(); changed(); })));
-    const step = (by, text, picture) => h('button', { type: 'button', 'aria-label': text, title: text, disabled: by < 0 ? search.skip === 0 : search.skip + PAGE >= total,
+    const step = (by, text, picture) => h('button', { type: 'button', 'aria-label': text, title: text, disabled: by < 0 ? search.skip === 0 : search.skip + size >= total,
       onclick: () => { search.skip = Math.max(0, search.skip + by); changed(); } }, icon(picture));
     pager.replaceChildren(...(grouped ? [h('span', {}, `${total} in ${lines.length} ${lines.length === 1 ? 'group' : 'groups'}`)]
-      : [h('span', {}, total ? `${search.skip + 1}–${search.skip + lines.length} of ${total}` : '0'), step(-PAGE, 'The page before', 'left'), step(PAGE, 'The next page', 'right')]));
+      : [h('span', {}, total ? `${search.skip + 1}–${search.skip + lines.length} of ${total}` : '0'), step(-size, 'The page before', 'left'), step(size, 'The next page', 'right')]));
   }
+  function changed() {
+    moved();
+    load().catch((error) => { if (!signal.aborted) failed(error); });
+  }
+  const finder = searchBox(search, changed);
+  return { box, pager, picked, finder, load, exportAll, total: () => total };
+}
+
+export async function listPage(name) {
+  const search = new Search(name);
+  const { view } = search;
+  const { signal } = page.gone;
   // New from the orders of one customer is an order for that customer
   const add = view.add && can(view.add) && (!view.mainOnly || me.company.main) && link('New', `#/${name}/new`, true);
   const aim = () => {
@@ -535,14 +560,14 @@ export async function listPage(name) {
     if (add) add.setAttribute('href', `#/${name}/new${one ? `?${new URLSearchParams({ [view.newFor]: one })}` : ''}`);
   };
   aim();
-  function changed() {
-    aim();
-    const query = search.write();
-    stay(`#/${name}${query ? `?${query}` : ''}`);
-    load().catch((error) => { if (!signal.aborted) oops(error); });
-  }
-
-  const finder = searchBox(search, changed);
+  const { box, pager, picked, finder, load, exportAll } = lister(search, {
+    to: (r) => `#/${view.link ? view.link(r) : `${name}/${r[view.key || 'id']}`}`,
+    moved: () => {
+      aim();
+      const query = search.write();
+      stay(`#/${name}${query ? `?${query}` : ''}`);
+    },
+  });
   await load();
   if (signal.aborted) return;
   show(view.title, {
@@ -551,4 +576,89 @@ export async function listPage(name) {
     center: finder, right: pager,
   }, picked, box);
   if (matchMedia('(pointer: fine)').matches) finder.input.focus();
+}
+
+// ---- A list inside a record -------------------------------------
+
+// Ten at a time, with the same search box. It is in a form, perhaps, and
+// what is typed here is no change to the record
+function inRecord(list) {
+  const node = h('div', { class: 'sublist', onkeydown: (e) => { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); } },
+    h('div', { class: 'subpanel' }, list.finder, list.pager), list.box);
+  for (const what of ['input', 'change']) node.addEventListener(what, (e) => e.stopPropagation());
+  return node;
+}
+
+// One of the lists in views.js, for only what where says. Without are the
+// fields that would be the same on every line
+export async function subList(name, where, { columns, without = [], empty }) {
+  const view = VIEWS[name];
+  const kept = (names) => (names || []).filter((one) => !without.includes(one));
+  const inside = { ...view, inside: true, columns, fields: Object.fromEntries(Object.entries(view.fields).filter(([one]) => !without.includes(one))),
+    search: kept(view.search), groups: kept(view.groups), dates: kept(view.dates), filters: view.filters };
+  const search = new Search(name, inside);
+  const all = search.ask;
+  search.ask = (more, rest) => all([...where, ...more], rest);
+  const list = lister(search, { size: FEW, to: () => null, pick: false });
+  await list.load();
+  if (!list.total()) return table([], [], { empty });
+  return list.total() > FEW ? inRecord(list) : h('div', { class: 'sublist' }, list.box);
+}
+
+// Does what the API does for the big lists, with rows that are here already
+const TESTS = { is: (a, b) => a === b, isnt: (a, b) => a !== b, ge: (a, b) => a >= b, le: (a, b) => a <= b, gt: (a, b) => a > b, lt: (a, b) => a < b };
+const quarterOf = (day) => `${day.slice(0, 4)}-Q${Math.ceil(day.slice(5, 7) / 3)}`;
+const PART_OF = { day: (d) => d, month: (d) => d.slice(0, 7), quarter: quarterOf, year: (d) => d.slice(0, 4) };
+function asker(rows, fields) {
+  const fits = (row) => ([name, how, value]) => {
+    const has = row[name];
+    if (fields[name].type === 'number') return typeof has === 'number' && TESTS[how](has, Number(value));
+    if (how === 'in') return value.includes('Q') ? has !== '' && quarterOf(has) === value : has.startsWith(value);
+    if (how === 'has' || how === 'hasnt') return has.toLowerCase().includes(value.toLowerCase()) === (how === 'has');
+    return TESTS[how](has, value);
+  };
+  const order = (a, b) => (typeof a === 'string' && typeof b === 'string' ? a.localeCompare(b) : (a ?? -Infinity) - (b ?? -Infinity) || 0);
+  return async (where, { group, sort = '', most = PAGE, skip = 0 }) => {
+    const found = rows.filter((row) => where.every((any) => any.some(fits(row))));
+    const out = { count: found.length, sums: {} };
+    if (group) {
+      const [name, part = 'month'] = group.split(':');
+      const dated = fields[name].type === 'date';
+      const counts = new Map();
+      for (const row of found) { const k = dated ? PART_OF[part](row[name]) : row[name]; counts.set(k, (counts.get(k) || 0) + 1); }
+      out.groups = [...counts].sort(([a], [b]) => (dated ? order(b, a) : order(a, b))).map(([k, count]) => ({ key: k, count, sums: {}, where: [[[name, dated && k ? 'in' : 'is', k]]] }));
+      return out;
+    }
+    const name = sort.replace('-', '');
+    if (name) found.sort((a, b) => (sort[0] === '-' ? order(b[name], a[name]) : order(a[name], b[name])));
+    out.rows = found.slice(+skip, +skip + +most);
+    return out;
+  };
+}
+
+// The same as table(), and with more than ten rows it has pages and search
+export function subTable(rows, columns, options = {}) {
+  if (rows.length <= FEW) return table(rows, columns, options);
+  const { link: leads, foot } = options;
+  const of = (row, [, value]) => (typeof value === 'function' ? value(row) : row[value]);
+  columns = columns.filter((column) => rows.some((row) => !isHidden(of(row, column))));
+  const fields = {};
+  const plain = rows.map((row, n) => ({ id: n, row }));
+  columns.forEach((column, i) => {
+    const values = rows.map((row) => { const v = of(row, column); return v?.nodeType ? v.textContent : v ?? ''; });
+    const filled = values.filter((v) => v !== '');
+    const type = filled.length && filled.every((v) => typeof v === 'number') ? 'number' : filled.length && filled.every((v) => /^\d{4}-\d\d-\d\d$/.test(v)) ? 'date' : 'text';
+    fields[`c${i}`] = { label: column[0], type };
+    plain.forEach((one, n) => { one[`c${i}`] = type === 'number' ? (values[n] === '' ? undefined : values[n]) : String(values[n]); });
+  });
+  const named = (...types) => Object.keys(fields).filter((one) => types.includes(fields[one].type));
+  const view = { inside: true, fields, sort: '', filters: [], search: named('text', 'number'), dates: named('date'), groups: named('text', 'date'),
+    columns: columns.map((column, i) => [`c${i}`, { format: column[2], wide: column[2] === 'wide', text: ({ row }) => {
+      const v = of(row, column);
+      return FORMATS[column[2]] && typeof v === 'number' ? FORMATS[column[2]].format(v) : v?.nodeType ? v : String(v ?? '');
+    } }]) };
+  const list = lister(new Search('', view, asker(plain, fields)), { size: FEW, pick: false, foot: foot && (typeof foot === 'function' ? foot : () => foot),
+    to: ({ row }) => (leads && mayOpen(leads(row)) ? leads(row) : null) });
+  list.load();
+  return inRecord(list);
 }

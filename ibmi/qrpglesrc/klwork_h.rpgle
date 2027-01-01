@@ -11,6 +11,9 @@ dcl-ds part_t qualified template;
   qty    packed(11: 4);       // for one, on a parts list
   need   packed(13: 3);       // for all of them, on a work order
   onhand packed(13: 3);
+  unit   varchar(6);          // qty is in this
+  kept   varchar(6);          // the part's own unit: need and onhand are
+                              // in this
 end-ds;
 
 dcl-ds work_t qualified template;
@@ -26,6 +29,7 @@ dcl-ds work_t qualified template;
   cost      packed(13: 2);    // of the parts issued
   changedby varchar(30);
   changed   timestamp(6);
+  unit      varchar(6);       // the item's own, once it is saved
 end-ds;
 
 // What one of an item is made of
@@ -35,7 +39,8 @@ dcl-pr bom_get likeds(result_t);
   count  int(10);
 end-pr;
 
-// Replaces the whole list.  Parts need sku and qty.  A part at fault
+// Replaces the whole list.  Parts need sku and qty,
+// and a unit if it isn't the part's own.  A part at fault
 // comes back as field 'line' and its number
 dcl-pr bom_save likeds(result_t);
   itemid int(10) value;
@@ -50,7 +55,8 @@ dcl-pr work_get likeds(result_t);
   count int(10);
 end-pr;
 
-// Fields used: sku, qty and duedate.  Copies the parts list as it is now
+// Fields used: sku, qty, duedate, and unit if qty isn't in the item's own.
+// Copies the parts list as it is now
 dcl-pr work_add likeds(result_t);
   work likeds(work_t);
 end-pr;

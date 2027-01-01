@@ -12,6 +12,7 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLCUST_H
 /copy QRPGLESRC,KLACCT_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLORDR_H
 /copy QRPGLESRC,KLINV_H
@@ -44,16 +45,19 @@ dcl-ds req qualified;
   tracking varchar(30);
   descr    varchar(50);
   changed  timestamp(6);
+  unit     varchar(6);        // what qty is in. blank is the item's own
 end-ds;
 
 // Their lines.  Code is an item or an account, and amount a price, a
 // cost, or a debit (above 0) or credit.  For a role, code is a right; for
 // a user, a role's number; for a note, the name of a user to tell; for
-// settings, a setting, and qty the account
+// settings, a setting, and qty the account; for an item's conversions, a
+// unit, with qty of it being amount of the item's own
 dcl-ds rows qualified dim(100);
   code   varchar(30);
   qty    packed(13: 4);
   amount packed(15: 4);
+  unit   varchar(6);
 end-ds;
 dcl-ds row   likeds(rows);
 dcl-s rowCount int(10);
@@ -110,6 +114,8 @@ dcl-proc doIt;
       return vendSave();
     when action = 'item.save';
       return itemSave();
+    when action = 'unit.save';
+      return unitSave();
     when action = 'acct.add';
       return acctSave(*on);
     when action = 'acct.save';
@@ -148,9 +154,11 @@ dcl-proc doIt;
       return userCode();
     when action = 'item.stock';
       return item_stock(req.id: req.kind: req.qty: req.unitcost: req.day:
-                        req.ref);
+                        req.ref: req.unit);
     when action = 'bom.save';
       return bomSave();
+    when action = 'itun.save';
+      return itunSave();
     when action = 'entry.post';
       return entryPost();
     when action = 'entry.reverse';
@@ -203,7 +211,8 @@ dcl-proc readRequest;
            coalesce(t.unitcost, 0), coalesce(t.amount, 0),
            coalesce(t.freight, 0), coalesce(t.carrier, ''),
            coalesce(t.tracking, ''), coalesce(t.descr, ''),
-           timestamp(coalesce(t.changed, '0001-01-01-00.00.00.000000'))
+           timestamp(coalesce(t.changed, '0001-01-01-00.00.00.000000')),
+           coalesce(t.unit, '')
       into :req
       from json_table(:js, 'lax $' columns(
              id       integer       path 'lax $.id',
@@ -219,18 +228,21 @@ dcl-proc readRequest;
              carrier  varchar(20)   path 'lax $.carrier',
              tracking varchar(30)   path 'lax $.tracking',
              descr    varchar(50)   path 'lax $.descr',
-             changed  varchar(26)   path 'lax $.changed')) as t;
+             changed  varchar(26)   path 'lax $.changed',
+             unit     varchar(6)    path 'lax $.unit')) as t;
   if sqlcode <> 0;
     return sqlProblem('read the request');
   endif;
 
   exec sql declare linelist cursor for
-    select coalesce(t.code, ''), coalesce(t.qty, 0), coalesce(t.amount, 0)
+    select coalesce(t.code, ''), coalesce(t.qty, 0), coalesce(t.amount, 0),
+           coalesce(t.unit, '')
       from json_table(:js, 'lax $.lines[*]' columns(
              n      for ordinality,
              code   varchar(30)   path 'lax $.code',
              qty    decimal(13,4) path 'lax $.qty',
-             amount decimal(15,4) path 'lax $.amount')) as t
+             amount decimal(15,4) path 'lax $.amount',
+             unit   varchar(6)    path 'lax $.unit')) as t
      order by t.n
      for read only;
 
@@ -334,9 +346,11 @@ dcl-proc itemSave;
   clear one;
   exec sql
     select t.id, t.sku, t.name, t.unit, t.kind, t.price, t.reorder,
-           t.active, timestamp(t.changed)
+           t.active, timestamp(t.changed), coalesce(t.sellunit, ''),
+           coalesce(t.buyunit, '')
       into :one.id, :one.sku, :one.name, :one.unit, :one.type,
-           :one.price, :one.reorder, :one.active, :one.changed
+           :one.price, :one.reorder, :one.active, :one.changed,
+           :one.sellunit, :one.buyunit
       from json_table(:js, 'lax $' columns(
              id        integer       path 'lax $.id',
              sku       varchar(20)   path 'lax $.sku',
@@ -346,13 +360,59 @@ dcl-proc itemSave;
              price     decimal(11,2) path 'lax $.price',
              reorder   decimal(13,3) path 'lax $.reorder',
              active    char(1)       path 'lax $.active',
-             changed   varchar(26)   path 'lax $.changed')) as t;
+             changed   varchar(26)   path 'lax $.changed',
+             sellunit  varchar(6)    path 'lax $.sellunit',
+             buyunit   varchar(6)    path 'lax $.buyunit')) as t;
   if sqlcode <> 0;
     return sqlProblem('read the item');
   endif;
   result = item_save(one);
   madeId = one.id;
   return result;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc unitSave;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds one    likeds(unit_t);
+  dcl-ds result likeds(result_t);
+
+  exec sql
+    select t.id, t.code, t.name, t.kind, t.factor, t.active, '',
+           timestamp(t.changed)
+      into :one
+      from json_table(:js, 'lax $' columns(
+             id        integer        path 'lax $.id',
+             code      varchar(6)     path 'lax $.code',
+             name      varchar(30)    path 'lax $.name',
+             kind      char(1)        path 'lax $.kind',
+             factor    decimal(17,10) path 'lax $.factor',
+             active    char(1)        path 'lax $.active',
+             changed   varchar(26)    path 'lax $.changed')) as t;
+  if sqlcode <> 0;
+    return sqlProblem('read the unit');
+  endif;
+  result = unit_save(one);
+  madeId = one.id;
+  return result;
+end-proc;
+
+// An item's own conversions
+dcl-proc itunSave;
+  dcl-pi *n likeds(result_t) end-pi;
+  dcl-ds lines likeds(itun_t) dim(20);
+  dcl-s i int(10);
+
+  if rowCount > ITUN_MAXLINES;
+    return problem('': 'An item can have up to 20 conversions.');
+  endif;
+  clear lines;
+  for i = 1 to rowCount;
+    lines(i).unit = rows(i).code;
+    lines(i).unitqty = rows(i).qty;
+    lines(i).stockqty = rows(i).amount;
+  endfor;
+  return itun_save(req.id: lines: rowCount);
 end-proc;
 
 // ---------------------------------------------------------------
@@ -566,6 +626,7 @@ dcl-proc bomSave;
   for i = 1 to rowCount;
     parts(i).sku = rows(i).code;
     parts(i).qty = rows(i).qty;
+    parts(i).unit = rows(i).unit;
   endfor;
   return bom_save(req.id: parts: rowCount);
 end-proc;
@@ -589,6 +650,7 @@ dcl-proc orderSave;
     lines(i).sku = rows(i).code;
     lines(i).qty = rows(i).qty;
     lines(i).price = rows(i).amount;
+    lines(i).unit = rows(i).unit;
   endfor;
   result = order_save(order: lines: rowCount);
   madeId = order.id;
@@ -636,6 +698,7 @@ dcl-proc poSave;
     lines(i).sku = rows(i).code;
     lines(i).qty = rows(i).qty;
     lines(i).cost = rows(i).amount;
+    lines(i).unit = rows(i).unit;
   endfor;
   result = po_save(po: lines: rowCount);
   madeId = po.id;
@@ -687,6 +750,7 @@ dcl-proc workAdd;
   work.sku = req.sku;
   work.qty = req.qty;
   work.duedate = req.day;
+  work.unit = req.unit;
   result = work_add(work);
   madeId = work.id;
   return result;

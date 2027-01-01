@@ -1,7 +1,8 @@
 **free
 // Keel: choose a customer, vendor or item in a window.  Kind C=customers,
 // V=vendors, I=items, M=items made here, U=people who may see About, such
-// as orders.  Search is what was typed so
+// as orders, Q=units of measure, N=units of the item whose id is in About.
+// Search is what was typed so
 // far.  Id comes back as 0 if nothing was chosen.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
@@ -12,6 +13,7 @@ dcl-f KLPICKD workstn extdesc('KLPICKD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLCUST_H
 /copy QRPGLESRC,KLVEND_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 /copy QRPGLESRC,KLNOTE_H
 
@@ -37,6 +39,9 @@ dcl-ds result likeds(result_t);
 dcl-ds cust   likeds(customer_t);
 dcl-ds vend   likeds(vendor_t);
 dcl-ds item   likeds(item_t);
+dcl-ds unit   likeds(unit_t);
+dcl-ds use    likeds(use_t);
+dcl-s kept     varchar(6);
 dcl-s userId   int(10);
 dcl-s userName varchar(30);
 dcl-s fullName varchar(40);
@@ -54,6 +59,8 @@ elseif kind = 'V';
   KTITLE = 'Choose a vendor';
 elseif kind = 'U';
   KTITLE = 'Choose who to tell';
+elseif kind = 'Q' or kind = 'N';
+  KTITLE = 'Choose a unit';
 endif;
 KSEARCH = search;
 loadList();
@@ -114,6 +121,10 @@ dcl-proc loadList;
     result = vend_listOpen(loaded);
   elseif kind = 'U';
     result = note_peopleOpen(about: loaded);
+  elseif kind = 'Q';
+    result = unit_listOpen(loaded: ' ');
+  elseif kind = 'N';
+    result = itun_listOpen(%int(about));
   else;
     result = item_listOpen(loaded: ' ');
   endif;
@@ -129,6 +140,13 @@ dcl-proc loadList;
       more = vend_listNext(vend);
     elseif kind = 'U';
       more = note_peopleNext(userId: userName: fullName);
+    elseif kind = 'Q';
+      more = unit_listNext(unit);
+    elseif kind = 'N';
+      more = itun_listNext(use);
+      if more and use.how = 'S';
+        kept = use.unit;
+      endif;
     else;
       more = item_listNext(item);
     endif;
@@ -137,7 +155,9 @@ dcl-proc loadList;
     endif;
     if kind = 'C' and cust.active <> 'Y'
         or kind = 'V' and vend.active <> 'Y'
-        or kind = 'M' and item.type <> 'M';
+        or kind = 'M' and item.type <> 'M'
+        or kind = 'N' and loaded <> ''
+           and %scan(%upper(loaded): %upper(use.unit + ' ' + use.name)) = 0;
       iter;
     endif;
     rows += 1;
@@ -155,6 +175,17 @@ dcl-proc loadList;
       KID = userId;
       KCODE = userName;
       KNAME = fullName;
+    elseif kind = 'Q';
+      KID = unit.id;
+      KCODE = unit.code;
+      KNAME = unit.name;
+    elseif kind = 'N';
+      KID = rows;
+      KCODE = use.unit;
+      KNAME = use.name;
+      if use.how <> 'S';
+        KNAME = use.name + ', ' + size() + ' ' + kept;
+      endif;
     else;
       KID = item.id;
       KCODE = item.sku;
@@ -168,6 +199,10 @@ dcl-proc loadList;
     vend_listClose();
   elseif kind = 'U';
     note_peopleClose();
+  elseif kind = 'Q';
+    unit_listClose();
+  elseif kind = 'N';
+    itun_listClose();
   else;
     item_listClose();
   endif;
@@ -177,4 +212,24 @@ dcl-proc loadList;
   if rows = 0;
     KMSG = 'Nothing found.';
   endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// How much of the item's own unit one of these is, to read
+// ---------------------------------------------------------------
+dcl-proc size;
+  dcl-pi *n varchar(22) end-pi;
+  dcl-ds done likeds(result_t);
+  dcl-s answer packed(19: 6);
+  dcl-s text varchar(22);
+
+  done = unit_convert(1: use.num: use.den: 6: answer);
+  if not done.ok;
+    return '?';
+  endif;
+  text = %trimr(%trimr(%char(answer): '0'): '.');
+  if %subst(text + ' ': 1: 1) = '.';
+    text = '0' + text;
+  endif;
+  return text;
 end-proc;

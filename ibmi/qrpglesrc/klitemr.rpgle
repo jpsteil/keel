@@ -11,10 +11,24 @@ dcl-f KLITEMD workstn extdesc('KLITEMD') extfile(*extdesc)
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLARCH_H
 /copy QRPGLESRC,KLNOTE_H
+/copy QRPGLESRC,KLUNIT_H
 /copy QRPGLESRC,KLITEM_H
 
 dcl-pr partsList extpgm('KLBOMR');
   itemid int(10) const;
+end-pr;
+
+dcl-pr unitsOf extpgm('KLITUNR');
+  itemid int(10) const;
+  exited ind;
+end-pr;
+
+dcl-pr pick extpgm('KLPICKR');
+  kind   char(1) const;
+  search varchar(40) const;
+  id     int(10);
+  code   varchar(20);
+  about  varchar(10) const options(*nopass);
 end-pr;
 
 dcl-pr newWork extpgm('KLWORKR');
@@ -26,6 +40,7 @@ end-pr;
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
+  prompt    ind pos(4);
   addNew    ind pos(6);
   toggle    ind pos(7);
   archives  ind pos(9);
@@ -40,7 +55,7 @@ dcl-ds ind len(99) qualified;
   readOnly  ind pos(50);
   showStock ind pos(51);
   isError   ind pos(61);
-  bad       ind pos(70) dim(7);
+  bad       ind pos(70) dim(9);
   hidePrice  ind pos(91);
   hideCost   ind pos(92);
   hideCredit ind pos(93);
@@ -178,7 +193,7 @@ dcl-proc optionsAreValid;
 
   for rrn = 1 to rowCount;
     chain rrn ITSFL;
-    ind.badOption = (%check(' 12356789Ww': SOPT) > 0);
+    ind.badOption = (%check(' 12356789WwUu': SOPT) > 0);
     if ind.badOption and firstBad = 0;
       firstBad = rrn;
     endif;
@@ -230,6 +245,8 @@ dcl-proc processOptions;
         showMoves(SID);
       when SOPT = 'W' or SOPT = 'w';
         startNew(SID);
+      when SOPT = 'U' or SOPT = 'u';
+        unitsOf(SID: ind.exit);
       other;
         partsList(SID);
     endsl;
@@ -310,6 +327,8 @@ dcl-proc showItem;
   PSKU    = item.sku;
   PNAME   = item.name;
   PUNIT   = item.unit;
+  PSELL   = item.sellunit;
+  PBUY    = item.buyunit;
   PTYPE   = item.type;
   PPRICE  = item.price;
   PREORD  = item.reorder;
@@ -325,7 +344,7 @@ dcl-proc showItem;
   ind.showStock = (mode <> 'A');
   ind.readOnly  = (mode = 'V');
 
-  PKEYS = 'Enter=Save   F3=Exit   F12=Cancel';
+  PKEYS = 'Enter=Save   F3=Exit   F4=Units   F12=Cancel';
   select;
     when mode = 'A';
       PTITLE = 'Keel - Add an item';
@@ -350,10 +369,16 @@ dcl-proc showItem;
     if mode = 'V';
       return;
     endif;
+    if ind.prompt;
+      promptUnit(id);
+      iter;
+    endif;
 
     item.sku     = %trim(PSKU);
     item.name    = %trim(PNAME);
     item.unit    = %trim(PUNIT);
+    item.sellunit = %trim(PSELL);
+    item.buyunit = %trim(PBUY);
     item.type    = PTYPE;
     item.price   = PPRICE;
     item.reorder = PREORD;
@@ -372,12 +397,71 @@ dcl-proc showItem;
     ind.bad(5) = (result.field = 'price');
     ind.bad(6) = (result.field = 'reorder');
     ind.bad(7) = (result.field = 'active');
+    ind.bad(8) = (result.field = 'sellunit');
+    ind.bad(9) = (result.field = 'buyunit');
   enddo;
 
   message = 'Item ' + item.sku + ' was changed.';
   if mode = 'A';
     message = 'Item ' + item.sku + ' was added.';
   endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// F4: any unit, or for what it is sold and bought in, one that converts
+// ---------------------------------------------------------------
+dcl-proc promptUnit;
+  dcl-pi *n;
+    id int(10) const;
+  end-pi;
+  dcl-s chosen int(10);
+  dcl-s code   varchar(20);
+
+  PMSG = '';
+  ind.isError = *off;
+  ind.bad = *off;
+  if (AFLD = 'PSELL' or AFLD = 'PBUY') and id > 0;
+    pick('N': '': chosen: code: %char(id));
+  else;
+    pick('Q': '': chosen: code);
+  endif;
+  if chosen = 0;
+    return;
+  endif;
+  if AFLD = 'PSELL';
+    PSELL = code;
+    ind.bad(8) = *on;
+  elseif AFLD = 'PBUY';
+    PBUY = code;
+    ind.bad(9) = *on;
+  else;
+    PUNIT = code;
+    ind.bad(3) = *on;
+  endif;
+end-proc;
+
+// ---------------------------------------------------------------
+// What the stock unit's cost is for one of another unit
+// ---------------------------------------------------------------
+dcl-proc costIn;
+  dcl-pi *n packed(9: 4);
+    unit varchar(6) const;
+  end-pi;
+  dcl-ds done likeds(result_t);
+  dcl-s code varchar(6);
+  dcl-s num  packed(31: 14);
+  dcl-s den  packed(31: 14);
+  dcl-s answer packed(19: 6);
+
+  code = unit;
+  done = unit_factor(item.id: code: num: den);
+  if done.ok;
+    done = unit_convert(item.cost: num: den: 4: answer);
+  endif;
+  if not done.ok or answer > 99999.9999;
+    return 0;
+  endif;
+  return answer;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -388,7 +472,15 @@ dcl-proc changeStock;
     kind char(1) const;
     id   int(10) const;
   end-pi;
-  dcl-s qty packed(13: 3);
+  dcl-s qty  packed(13: 3);
+  dcl-s was  varchar(6);
+  dcl-s cost packed(9: 4);
+  dcl-s unit varchar(6);
+  dcl-s num  packed(31: 14);
+  dcl-s den  packed(31: 14);
+  dcl-s answer packed(19: 6);
+  dcl-s id2  int(10);
+  dcl-s code varchar(20);
 
   if not mayDo('items.stock') or not readItem(id);
     return;
@@ -397,7 +489,14 @@ dcl-proc changeStock;
   TDATE = %char(%date(): *iso);
   TREF = '';
   TMSG = '';
-  TCOST = item.cost;              // 0 when they can't see costs
+  TKEPT = item.unit;
+  TUNIT = item.unit;
+  if kind = 'R' and item.buyunit <> '';
+    TUNIT = item.buyunit;
+  endif;
+  was = %trim(TUNIT);
+  cost = costIn(was);             // 0 when they can't see costs
+  TCOST = cost;
   ind.bad = *off;
   if kind = 'R';
     TTITLE  = 'Keel - Receive goods';
@@ -424,6 +523,38 @@ dcl-proc changeStock;
       return;
     endif;
     ind.bad = *off;
+    TMSG = '';
+
+    if ind.prompt;
+      pick('N': '': id2: code: %char(id));
+      if id2 > 0;
+        TUNIT = code;
+      endif;
+      ind.bad(1) = *on;         // on to the quantity
+    endif;
+    unit = %trim(TUNIT);
+    result = unit_factor(id: unit: num: den);
+    if not result.ok;
+      TMSG = result.message;
+      ind.bad(1) = *off;
+      ind.bad(5) = *on;
+      iter;
+    endif;
+    TUNIT = unit;
+    if unit <> was;
+      // The cost shown was for the other unit
+      if TCOST = cost;
+        cost = costIn(unit);
+        TCOST = cost;
+      endif;
+      was = unit;
+      TMSG = 'The quantity and cost are for ' + unit
+           + ' now. Press Enter to save.';
+      ind.bad(1) = *on;
+      iter;
+    elseif ind.prompt;
+      iter;
+    endif;
 
     test(de) *iso TDATE;
     if %error;
@@ -443,15 +574,34 @@ dcl-proc changeStock;
         ind.bad(1) = *on;
         iter;
       endif;
-      qty = TQTY - item.onhand;
+      // What was counted, in the unit it is kept in
+      result = unit_convert(TQTY: num: den: 3: answer);
+      if not result.ok or answer > 9999999999.999;
+        TMSG = 'That is too much to convert.';
+        ind.bad(1) = *on;
+        iter;
+      endif;
+      qty = answer - item.onhand;
       if qty = 0;
         message = 'The count matches, so nothing was changed.';
         return;
       endif;
     endif;
 
-    result = item_stock(id: kind: qty: TCOST: %date(TDATE: *iso):
-                        %trim(TREF));
+    if kind = 'A';
+      // The difference is in its own unit, so the cost must be too
+      answer = TCOST;
+      if TCOST = cost;
+        answer = item.cost;
+      elseif TCOST <> 0;
+        result = unit_convert(TCOST: den: num: 4: answer);
+      endif;
+      result = item_stock(id: kind: qty: answer: %date(TDATE: *iso):
+                          %trim(TREF));
+    else;
+      result = item_stock(id: kind: qty: TCOST: %date(TDATE: *iso):
+                          %trim(TREF): unit);
+    endif;
     if result.ok;
       leave;
     endif;
