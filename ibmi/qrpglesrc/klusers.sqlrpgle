@@ -1,14 +1,10 @@
 **free
 // Keel: who is using it, and what they may do.  No screens here.
+// Whose data this is depends on the library list: see KLCOMPR
 ctl-opt nomain option(*srcstmt: *nodebugio);
 
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
-
-// The library this is in, which is the company it works for
-dcl-ds pgm psds qualified;
-  library char(10) pos(81);
-end-ds;
 
 // The signed-on user, 0 if nobody is.  Shared by every Keel program in
 // the same activation group
@@ -16,13 +12,24 @@ dcl-s meId     int(10) inz(0);
 dcl-s meName   varchar(30);
 dcl-s meActive char(1);
 
+// Looked up once after each user_signOn or user_enter
+dcl-s meLibrary varchar(10);
+// The current library to put back.  Blank if it wasn't changed
+dcl-s wasLibrary varchar(10);
+
+dcl-pr qcmdexc extpgm('QSYS/QCMDEXC');
+  command char(100) const;
+  length  packed(15: 5) const;
+end-pr;
+
 dcl-ds rec likeds(user_t);
 dcl-ds rol likeds(role_t);
 dcl-ds rgt likeds(right_t);
 dcl-ds cmp likeds(company_t);
 dcl-ds tok likeds(token_t);
 
-exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *none, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc user_signOn export;
@@ -30,6 +37,7 @@ dcl-proc user_signOn export;
   dcl-s ibmi varchar(18);
 
   meId = 0;
+  meLibrary = '';
   exec sql values user into :ibmi;
   if sqlcode < 0;
     return sqlProblem('see who you are');
@@ -165,33 +173,25 @@ dcl-proc user_current export;
 end-proc;
 
 // ---------------------------------------------------------------
+// Every company there is.  Who may go in is up to each: user_signOn
+// ---------------------------------------------------------------
 dcl-proc user_companies export;
   dcl-pi *n likeds(result_t);
     companies likeds(company_t) dim(50);
     count     int(10);
   end-pi;
-  dcl-ds result likeds(result_t);
 
   count = 0;
-  result = user_may('');
-  if not result.ok;
-    return result;
-  endif;
   exec sql declare mycomps cursor for
-    select c.id, c.library,
-           coalesce(nullif(c.name, ''),
-                    case c.ismain when 'Y' then 'Main company'
-                                  else c.library end)
+    select c.id, c.library, coalesce(nullif(c.name, ''), c.library)
       from klcomp c
-     where c.active = 'Y' and exists (
-           select 1 from klenter e
-            where e.compid = c.id and e.userid = :meId)
-     order by c.ismain desc, upper(c.name), c.id
+     where c.active = 'Y'
+     order by c.id
      for read only;
   exec sql close mycomps;
   exec sql open mycomps;
   if sqlcode < 0;
-    return sqlProblem('list your companies');
+    return sqlProblem('list the companies');
   endif;
   dow count < MAX_COMPANIES;
     exec sql fetch mycomps into :cmp;
@@ -206,17 +206,84 @@ dcl-proc user_companies export;
 end-proc;
 
 // ---------------------------------------------------------------
-// If it can't tell, it is not the main one, which may do less
+// The first library in the list with a company's settings in it
 // ---------------------------------------------------------------
-dcl-proc isMain;
-  dcl-pi *n ind end-pi;
+dcl-proc user_library export;
+  dcl-pi *n varchar(10) end-pi;
   dcl-s library varchar(10);
-  dcl-s found   int(10);
 
-  library = %trimr(pgm.library);
-  exec sql select count(*) into :found from klcomp
-            where library = :library and ismain = 'Y';
-  return (sqlcode = 0 and found = 1);
+  if meLibrary <> '';
+    return meLibrary;
+  endif;
+  exec sql select l.system_schema_name into :library
+             from qsys2.library_list_info l
+             join qsys2.systables t
+               on t.system_table_schema = l.system_schema_name
+              and t.system_table_name = 'KLSET'
+            order by l.ordinal_position
+            fetch first 1 row only;
+  if sqlcode <> 0;
+    return '';
+  endif;
+  meLibrary = %trimr(library);
+  return meLibrary;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc user_enter export;
+  dcl-pi *n likeds(result_t);
+    library varchar(10) const;
+  end-pi;
+  dcl-ds result likeds(result_t);
+  dcl-s command varchar(100);
+
+  meId = 0;
+  meLibrary = '';
+  if library <> '';
+    if wasLibrary = '';
+      exec sql select system_schema_name into :wasLibrary
+                 from qsys2.library_list_info where type = 'CURRENT'
+                fetch first 1 row only;
+      if sqlcode <> 0;
+        wasLibrary = '*CRTDFT';
+      endif;
+      wasLibrary = %trimr(wasLibrary);
+    endif;
+    command = 'CHGCURLIB CURLIB(' + library + ')';
+    monitor;
+      qcmdexc(command: %len(command));
+    on-error;
+      return problem('': 'Library ' + library + ' can''t be used. '
+                       + 'Is it on this system?');
+    endmon;
+    if user_library() <> library;
+      return problem('': 'There is no company in library ' + library + '.');
+    endif;
+  endif;
+
+  // The very first person in a company is its administrator
+  result = user_first();
+  if result.ok;
+    result = user_signOn();
+  endif;
+  return result;
+end-proc;
+
+// ---------------------------------------------------------------
+dcl-proc user_leave export;
+  dcl-s command varchar(100);
+
+  meId = 0;
+  meLibrary = '';
+  if wasLibrary <> '';
+    command = 'CHGCURLIB CURLIB(' + wasLibrary + ')';
+    wasLibrary = '';
+    monitor;
+      qcmdexc(command: %len(command));
+    on-error;
+      // It was deleted meanwhile
+    endmon;
+  endif;
 end-proc;
 
 // ---------------------------------------------------------------
@@ -263,7 +330,6 @@ dcl-proc user_save export;
   dcl-ds result likeds(result_t);
   dcl-s i    int(10);
   dcl-s id   int(10);
-  dcl-s same int(10);
 
   result = user_may('admin');
   if not result.ok;
@@ -282,22 +348,7 @@ dcl-proc user_save export;
     return result;
   endif;
 
-  if not isMain();
-    if rec.id = 0;
-      return problem('': 'Add users in the main company, '
-                       + 'then give them roles here.');
-    endif;
-    exec sql select count(*) into :same from kluser
-              where id = :rec.id and username = :rec.username
-                and name = :rec.name and active = :rec.active
-                and coalesce(ibmiuser, '') = :rec.ibmiuser;
-    if sqlcode < 0;
-      return sqlProblem('check the user');
-    elseif same = 0;
-      return problem('': 'Only their roles can be changed here. '
-                       + 'Change the rest in the main company.');
-    endif;
-  elseif rec.id = 0;
+  if rec.id = 0;
     exec sql select id into :rec.id from final table (
       insert into kluser
              (username, name, ibmiuser, active, changedby)
@@ -378,11 +429,7 @@ dcl-proc check;
     endif;
   endif;
 
-  // With other companies, someone may have no role in this one
-  exec sql select count(*) into :others from klcomp where active = 'Y';
-  if sqlcode < 0;
-    return sqlProblem('look for companies');
-  elseif count < 0 or count > MAX_ROLES or (count = 0 and others < 2);
+  if count < 1 or count > MAX_ROLES;
     return problem('roles': 'Choose at least one role.');
   endif;
   for i = 1 to count;
@@ -761,9 +808,6 @@ dcl-proc user_webCode export;
   dcl-s i     int(10);
 
   code = '';
-  if user_can('admin') and not isMain();
-    return problem('': 'Codes are made in the main company.');
-  endif;
   result = user_get(id: rec);
   if not result.ok;
     return result;
@@ -808,29 +852,17 @@ end-proc;
 dcl-proc token_listOpen export;
   dcl-pi *n likeds(result_t) end-pi;
   dcl-ds result likeds(result_t);
-  dcl-s library varchar(10);
-  dcl-s all     char(1) inz('N');
 
   result = user_may('admin');
   if not result.ok;
     return result;
   endif;
-  library = %trimr(pgm.library);
-  if isMain();
-    all = 'Y';
-  endif;
   exec sql declare toklist cursor for
     select s.id, u.username, s.name,
-           coalesce(nullif(c.name, ''),
-                    case c.ismain when 'Y' then 'Main company'
-                                  else c.library end),
            date(s.created), date(s.expires)
       from klsess s
       join kluser u on u.id = s.userid
-      join klcomp c on c.id = s.compid
-                    or (s.compid is null and c.ismain = 'Y')
      where s.kind = 'T' and s.expires > current timestamp
-       and (:all = 'Y' or c.library = :library)
      order by u.username, s.id
      for read only;
   exec sql close toklist;
@@ -864,21 +896,13 @@ dcl-proc token_end export;
     id int(10) value;
   end-pi;
   dcl-ds result likeds(result_t);
-  dcl-s library varchar(10);
-  dcl-s all     char(1) inz('N');
 
   result = user_may('admin');
   if not result.ok;
     return result;
   endif;
-  library = %trimr(pgm.library);
-  if isMain();
-    all = 'Y';
-  endif;
   exec sql delete from klsess s
-            where s.id = :id and s.kind = 'T'
-              and (:all = 'Y' or s.compid in (
-                    select c.id from klcomp c where c.library = :library));
+            where s.id = :id and s.kind = 'T';
   if sqlcode < 0;
     return sqlProblem('take back the token');
   elseif sqlcode = 100;

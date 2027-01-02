@@ -146,7 +146,7 @@ export const VIEWS = {
     search: ['descr', 'id', 'account', 'source', 'postedby'], dates: ['date'], groups: ['source', 'date', 'postedby'],
     filters: [[{ id: 'manual', label: 'By hand', where: [['source', 'is', 'MANUAL']] }, { id: 'auto', label: 'By Keel', where: [['source', 'isnt', 'MANUAL']] }], [{ id: 'reversed', label: 'Reversed', where: [['reversed', 'is', 'Y']] }, { id: 'reversal', label: 'Reversals', where: [['reversed', 'is', 'R']] }], ARCHIVED] },
 
-  users: { title: 'Users', add: 'admin', mainOnly: true, sort: 'username',
+  users: { title: 'Users', add: 'admin', sort: 'username',
     fields: { username: text('User name'), name: text('Name'), rolenames: text('Roles'), ibmiuser: text('IBM i user'), web: choice('Web password', { Y: 'Set', N: 'Not set' }), active: choice('Active', YES_NO) },
     columns: ['username', ['name', { wide: true }], ['rolenames', { wide: true }], 'ibmiuser', 'web', 'active'],
     search: ['username', 'name', 'rolenames'], groups: ['rolenames', 'active', 'web'],

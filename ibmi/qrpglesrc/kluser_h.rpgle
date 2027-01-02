@@ -18,7 +18,7 @@ dcl-c MAX_COMPANIES 50;
 dcl-ds company_t qualified template;
   id      int(10);
   library varchar(10);
-  name    varchar(40);        // 'Main company' or its library, if none
+  name    varchar(40);        // its library, if it has none
 end-ds;
 
 dcl-c MAX_ROLES  50;
@@ -48,8 +48,8 @@ dcl-pr user_actAs likeds(result_t);
   id int(10) value;
 end-pr;
 
-// The very first person to open Keel becomes its administrator.  Only for
-// command KEEL.  Does nothing once there is a user
+// The very first person to open a company becomes its administrator.  Only
+// for user_enter.  Does nothing once there is a user
 dcl-pr user_first likeds(result_t) end-pr;
 
 // Does the signed-on user have this right?  The rights are in table
@@ -69,15 +69,28 @@ end-pr;
 // The signed-on user's name, for changed-by columns
 dcl-pr user_current varchar(30) end-pr;
 
-// The companies this user may go into, the main one first
+// Every company.  Whether someone may go in is checked there, when its
+// library is first in the library list and they sign on
 dcl-pr user_companies likeds(result_t);
   companies likeds(company_t) dim(50);
   count     int(10);
 end-pr;
 
-// Managing users.  Only administrators may.  Companies share the users, so
-// only the main company's administrators add and change them, or make
-// codes.  In another company, user_save only changes the roles there
+// The library of the company whose data is used now, which is the first one
+// in the library list that has a company in it.  Blank if none has
+dcl-pr user_library varchar(10) end-pr;
+
+// Go to the company in this library, and sign on there (5250).  The library
+// becomes the job's current one, so that it comes before the others in the
+// list.  Blank is the company the library list already has
+dcl-pr user_enter likeds(result_t);
+  library varchar(10) const;
+end-pr;
+
+// Put back the current library there was before the first user_enter
+dcl-pr user_leave end-pr;
+
+// Managing this company's users.  Only its administrators may
 dcl-pr user_get likeds(result_t);
   id   int(10) value;
   user likeds(user_t);
@@ -141,13 +154,11 @@ dcl-pr role_rights likeds(result_t);
 end-pr;
 
 // Everyone's tokens for programs and AI tools, those that still work.
-// Only administrators may.  In the main company they are every company's,
-// and in another one, only those for that company
+// Only administrators may.  Each company has its own
 dcl-ds token_t qualified template;
   id       int(10);
   username varchar(30);
   name     varchar(40);       // what it is for
-  company  varchar(40);
   made     date;
   expires  date;
 end-ds;

@@ -13,7 +13,8 @@ dcl-ds rec likeds(vendor_t);
 dcl-s  wanted varchar(40);
 dcl-s wantLive char(1);
 
-exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *none, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc vend_get export;

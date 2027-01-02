@@ -15,7 +15,8 @@ dcl-s  wanted varchar(40);
 dcl-s seeCredit ind;
 dcl-s wantLive  char(1);
 
-exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *none, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc cust_get export;

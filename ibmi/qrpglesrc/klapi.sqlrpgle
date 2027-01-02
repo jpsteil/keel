@@ -62,7 +62,8 @@ end-ds;
 dcl-ds row   likeds(rows);
 dcl-s rowCount int(10);
 
-exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *chg, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc api_do export;

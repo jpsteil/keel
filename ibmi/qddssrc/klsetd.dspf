@@ -84,7 +84,7 @@
      A  75                                  DSPATR(RI PC)
      A                                 12  3'Library . . .'
      A            PLIB          10A  O 12 18
-     A                                 12 30'Set when Keel is installed'
+     A                                 12 30'This company''s library'
      A                                 14  3'Accounts Keel posts to'
      A                                      COLOR(WHT)
      A                                 14 35'Number'

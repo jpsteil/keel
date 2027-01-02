@@ -34,17 +34,3 @@ CREATE TABLE KLMOVE (
   MOVEDBY   VARCHAR(30)   NOT NULL,
   MOVED     TIMESTAMP     NOT NULL DEFAULT CURRENT TIMESTAMP
 );
-
--- Sample items, with nothing in stock. Only in the main company
-INSERT INTO KLITEM (SKU, NAME, UNIT, ITEMTYPE, PRICE, REORDER, CHANGEDBY)
- SELECT * FROM (VALUES
- ('BOARD-OAK', 'Oak board, 6 ft', 'EA', 'B', 24.00, 40, 'setup'),
- ('LEG-OAK', 'Oak table leg', 'EA', 'B', 11.50, 40, 'setup'),
- ('SCREW-BOX', 'Wood screws, box of 100', 'BOX', 'B', 8.75, 10, 'setup'),
- ('VARNISH', 'Clear varnish', 'QT', 'B', 19.00, 6, 'setup'),
- ('LAMP-DESK', 'Desk lamp', 'EA', 'B', 45.00, 5, 'setup'),
- ('TABLE-OAK', 'Oak dining table', 'EA', 'M', 480.00, 2, 'setup'),
- ('BENCH-OAK', 'Oak bench', 'EA', 'M', 210.00, 2, 'setup')
- ) AS X (SKU, NAME, UNIT, ITEMTYPE, PRICE, REORDER, CHANGEDBY) WHERE '&LIB' = '&MAIN';
-
-INSERT INTO KLSTOCK (ITEMID) SELECT ID FROM KLITEM;

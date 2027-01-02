@@ -16,7 +16,8 @@ dcl-s seeBooks ind;
 dcl-s wantLive char(1);
 
 // Commitment control, so that an entry is never saved without its lines
-exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *chg, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc acct_get export;

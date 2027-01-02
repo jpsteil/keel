@@ -1,6 +1,6 @@
 **free
-// Keel: main menu of one company.  Start: command KEEL, which may ask
-// for the company first, or KEELMENU in the company's library
+// Keel: main menu of one company.  KLCOMPR calls it, after it has signed
+// the user on there
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
 
@@ -12,14 +12,9 @@ dcl-f KLMENUD workstn extdesc('KLMENUD') extfile(*extdesc)
 /copy QRPGLESRC,KLSET_H
 /copy QRPGLESRC,KLNOTE_H
 
-dcl-pr qcmdexc extpgm('QSYS/QCMDEXC');
-  command char(100) const;
-  length  packed(15: 5) const;
-end-pr;
-
-dcl-ds pgm psds qualified;
-  library char(10) pos(81);
-end-ds;
+dcl-pi *n;
+  another ind;                        // they want another company
+end-pi;
 
 dcl-ds ind len(99) qualified;
   exit      ind pos(3);
@@ -73,14 +68,7 @@ numbers = %list(11: 12:                             // Sales
                 61: 62: 63: 64:                     // Settings
                 34);                                // Inventory again
 
-// The very first person to open Keel is its administrator
-result = user_first();
-if result.ok;
-  result = user_signOn();
-endif;
-if not result.ok;
-  MMSG = result.message;
-endif;
+another = *off;
 
 dow *on;
   // Looked up each time, as an administrator may change what you may do
@@ -130,11 +118,9 @@ dow *on;
   // With others to go to, always say which this is
   user_companies(companies: count);
   ind.others = (count > 1);
-  for i = 1 to count;
-    if ind.others and companies(i).library = %trimr(pgm.library);
-      MCOMP = companies(i).name;
-    endif;
-  endfor;
+  if ind.others and MCOMP = '';
+    MCOMP = user_library();
+  endif;
   if user_can('') and MMSG = '' and %lookup(*on: ind.may) = 0;
     MMSG = 'You have no roles yet. Ask a Keel administrator.';
     ind.badChoice = *on;
@@ -143,7 +129,7 @@ dow *on;
   if ind.exit;
     leave;
   elseif ind.cancel or ind.change;
-    tell('COMPANY');
+    another = *on;
     leave;
   endif;
 
@@ -220,16 +206,3 @@ enddo;
 
 *inlr = *on;
 return;
-
-// ---------------------------------------------------------------
-// Tell KLCOMPR, which opened this, to ask for the company again
-// ---------------------------------------------------------------
-dcl-proc tell;
-  dcl-pi *n;
-    what varchar(10) const;
-  end-pi;
-  dcl-s command varchar(100);
-
-  command = 'ADDENVVAR ENVVAR(KEEL_NEXT) VALUE(' + what + ') REPLACE(*YES)';
-  qcmdexc(command: %len(command));
-end-proc;

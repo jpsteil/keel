@@ -1,20 +1,22 @@
 'use strict';
-// Db2 on this IBM i, as the user running this program. Each company has a
-// library of its own, and a connection of its own. A connection does one
-// statement at a time, to stay light on a shared system.
+// Db2 on this IBM i, as the user running this program. Whose data a statement
+// or a program uses is up to the library list, so each company has a
+// connection of its own, with its library first in the list. A connection
+// does one statement at a time, to stay light on a shared system.
 
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { dbconn, dbstmt } = require('idb-connector');
+const { dbconn, dbstmt, SQL_ATTR_DBC_SYS_NAMING, SQL_TRUE } = require('idb-connector');
 
 function nameOf(library) {
   const name = String(library).trim().toUpperCase();
   if (!/^[A-Z$#@][A-Z0-9$#@_]{0,9}$/.test(name)) throw new Error('That isn\'t the name of a library. Check KEEL_LIB.');
   return name;
 }
-// Where the main company's tables and procedures are
+// Where the programs and the list of companies are. A company can be there too
 const LIBRARY = nameOf(process.env.KEEL_LIB || 'KEEL');
 
-// Which company's library this request works in
+// Which company's library this request works in. Outside of within there is no
+// company, only the list of them
 const working = new AsyncLocalStorage();
 const library = () => working.getStore() || LIBRARY;
 const within = (name, run) => working.run(nameOf(name), run);
@@ -31,7 +33,12 @@ async function connection(to) {
     to.conn = new dbconn();
     try {
       to.conn.conn('*LOCAL');
-      for (const sql of [`SET SCHEMA ${to.name}`, `SET PATH = SYSTEM PATH, ${to.name}`]) await runOn(to.conn, sql, [], false);
+      // Names without a library are looked for in the library list
+      to.conn.setConnAttr(SQL_ATTR_DBC_SYS_NAMING, SQL_TRUE);
+      const ours = [...new Set([to.name, LIBRARY])];
+      await runOn(to.conn, `CALL QSYS2.QCMDEXC('CHGLIBL LIBL(${ours.join(' ')} QGPL QTEMP) CURLIB(${to.name})')`, [], false);
+      // Procedures are looked for in the path instead, which stays as it was
+      await runOn(to.conn, `SET PATH = SYSTEM PATH, ${ours.join(', ')}`, [], false);
     } catch (error) {
       reset(to);
       throw error;

@@ -553,7 +553,7 @@ export async function listPage(name) {
   const { view } = search;
   const { signal } = page.gone;
   // New from the orders of one customer is an order for that customer
-  const add = view.add && can(view.add) && (!view.mainOnly || me.company.main) && link('New', `#/${name}/new`, true);
+  const add = view.add && can(view.add) && link('New', `#/${name}/new`, true);
   const aim = () => {
     const party = search.facets.filter((x) => x.type === 'field' && x.name === view.newFor && x.how === 'is');
     const one = party.length === 1 && party[0].values.length === 1 && party[0].values[0].value;

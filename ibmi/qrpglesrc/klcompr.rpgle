@@ -1,6 +1,7 @@
 **free
 // Keel: choose a company, then open its menu.  Start: command KEEL.
-// Someone with only one company goes straight to it.
+// There is one set of programs.  Whose data they use is up to the library
+// list: the company's library is made the current one while its menu is open.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
         bnddir('KEEL');
 
@@ -10,15 +11,11 @@ dcl-f KLCOMPD workstn extdesc('KLCOMPD') extfile(*extdesc)
 /copy QRPGLESRC,KLCOMM_H
 /copy QRPGLESRC,KLUSER_H
 
-dcl-pr qcmdexc extpgm('QSYS/QCMDEXC');
-  command char(100) const;
-  length  packed(15: 5) const;
+dcl-pr menu extpgm('KLMENUR');
+  another ind;
 end-pr;
 
-dcl-pr getenv pointer extproc('getenv');
-  name pointer value options(*string);
-end-pr;
-
+// Where the programs are
 dcl-ds pgm psds qualified;
   library char(10) pos(81);
 end-ds;
@@ -36,33 +33,56 @@ dcl-ds companies likeds(company_t) dim(50);
 dcl-s count  int(10);
 dcl-s rrn    int(10);
 dcl-s chosen int(10);
+dcl-s another ind;
 
-// The very first person to open Keel is its administrator
-result = user_first();
-if result.ok;
-  result = user_signOn();
-endif;
-if result.ok;
-  result = user_companies(companies: count);
-endif;
-
-// The menu itself says what is wrong, if anything is
-if not result.ok or count = 0;
-  openMenu(%trimr(pgm.library));
+// A company that's in the library list already is the one they want.  The
+// programs can be in a company's library too, and that alone says nothing.
+// Without a list of companies, there is only the library list to go by
+user_leave();                     // in case the last time ended badly
+user_companies(companies: count);
+if user_library() <> '' and (count < 2
+                             or user_library() <> %trimr(pgm.library));
+  openMenu('');
 elseif count = 1;
   openMenu(companies(1).library);
 else;
+  another = *on;
+  if count = 0;
+    CMSG = 'There is no company in your library list. Add its library.';
+  endif;
+endif;
+if another and (count > 1 or CMSG <> '');
   choose();
 endif;
 
+user_leave();
 *inlr = *on;
 return;
 
 // ---------------------------------------------------------------
+// Open a company's menu.  If that can't be done, CMSG says why.  Another is
+// on if it's for them to choose next
+// ---------------------------------------------------------------
+dcl-proc openMenu;
+  dcl-pi *n;
+    library varchar(10) const;
+  end-pi;
+
+  another = *on;
+  result = user_enter(library);
+  if not result.ok;
+    CMSG = result.message;
+    return;
+  endif;
+  menu(another);
+end-proc;
+
+// ---------------------------------------------------------------
 dcl-proc choose;
   open KLCOMPD;
-  CMSG = '';
-  dow *on;
+  dow another;
+    // There may be more of them by now
+    user_companies(companies: count);
     loadList();
     exfmt COCTL;
     CMSG = '';
@@ -84,16 +104,6 @@ dcl-proc choose;
       iter;
     endif;
     openMenu(companies(chosen).library);
-    // The menu says so when they want another company. Else they are done
-    if CMSG = '' and not wantsAnother();
-      leave;
-    endif;
-
-    // An administrator may have changed what they may go into
-    result = user_companies(companies: count);
-    if not result.ok or count = 0;
-      leave;
-    endif;
   enddo;
   close KLCOMPD;
 end-proc;
@@ -108,38 +118,10 @@ dcl-proc loadList;
   for rrn = 1 to count;
     COPT = '';
     CNAME = companies(rrn).name;
+    CLIB = companies(rrn).library;
     write COSFL;
   endfor;
-  ind.sflDsp = *on;
+  ind.sflDsp = (count > 0);
   ind.sflEnd = *on;
   write COFOOT;
-end-proc;
-
-// ---------------------------------------------------------------
-// Its KEELMENU command puts its library in the library list in place of
-// this one, so that only that company's programs and tables are used
-// ---------------------------------------------------------------
-dcl-proc openMenu;
-  dcl-pi *n;
-    library varchar(10) const;
-  end-pi;
-  dcl-s command varchar(100);
-
-  monitor;
-    command = 'ADDENVVAR ENVVAR(KEEL_NEXT) VALUE(EXIT) REPLACE(*YES)';
-    qcmdexc(command: %len(command));
-    command = library + '/KEELMENU';
-    qcmdexc(command: %len(command));
-  on-error;
-    CMSG = 'That company couldn''t be opened. See the job log.';
-  endmon;
-end-proc;
-
-// ---------------------------------------------------------------
-dcl-proc wantsAnother;
-  dcl-pi *n ind end-pi;
-  dcl-s value pointer;
-
-  value = getenv('KEEL_NEXT');
-  return (value <> *null and %str(value) = 'COMPANY');
 end-proc;

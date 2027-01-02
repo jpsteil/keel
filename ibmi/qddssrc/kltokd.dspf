@@ -10,8 +10,7 @@
      A            SOPT           1A  B  7  3DSPATR(UL)
      A  40                                  DSPATR(RI PC)
      A            SUSER         14A  O  7  7
-     A            SNAME         23A  O  7 23
-     A            SCOMP         18A  O  7 48
+     A            SNAME         40A  O  7 23
      A            SUNTIL        10A  O  7 68
      A          R TKCTL                     SFLCTL(TKSFL)
      A                                      SFLSIZ(0015)
@@ -37,8 +36,6 @@
      A                                  6  7'User'
      A                                      COLOR(WHT)
      A                                  6 23'What it is for'
-     A                                      COLOR(WHT)
-     A                                  6 48'Company'
      A                                      COLOR(WHT)
      A                                  6 68'Works until'
      A                                      COLOR(WHT)

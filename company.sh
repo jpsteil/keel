@@ -1,10 +1,11 @@
 #!/QOpenSys/usr/bin/sh
-# Add another company to Keel, in a library of its own.
+# Make a company's tables in a library of its own, and add it to the list that
+# Keel offers.
 #   sh company.sh LIBRARY "Company name"
-# The library must be there already, and be empty. The main company's
-# administrators have every right in it.
-# Run it again with a company's library to build that company again, which has
-# to be done after each new version of Keel. The name is then left as it is.
+# The library must be there already, and be empty. It can also be the one with
+# the programs. Run build.sh first.
+# Run it again after each new version of Keel, for every company. It adds what
+# is new, and nothing is ever deleted. The name is then left as it is.
 
 here=$(cd "$(dirname "$0")" && pwd)
 [ -f "$here/keel.env" ] && . "$here/keel.env"
@@ -12,11 +13,12 @@ main=${KEEL_LIB:-KEEL}
 lib=$(echo "$1" | tr a-z A-Z)
 name=$(echo "$2" | sed "s/'/''/g")
 log=$here/company.log
+. "$here/common.sh"
 
 quit() { echo "$1"; exit 1; }
 echo "$lib" | grep -Eq '^[A-Z$#@][A-Z0-9$#@_]{0,9}$' || quit 'Use: sh company.sh LIBRARY "Company name"'
-[ "$lib" = "$main" ] && quit "$lib is the main company's library. Use build.sh for it."
 [ -d "/QSYS.LIB/$lib.LIB" ] || quit "There is no library $lib. Make it first."
+[ -e "/QSYS.LIB/$main.LIB/KLCOMP.FILE" ] || quit "Keel isn't in $main. Run build.sh first."
 
 cl() {
   system "$1" > "$log" 2>&1 || { cat "$log"; quit "FAILED  $1"; }
@@ -29,39 +31,47 @@ statements() {
   rm -f "$here/company.sql"
 }
 
-# With KEEL.BNDDIR there, it is one of ours, perhaps one that stopped part of
+# With the journal there it is one of ours, perhaps one that stopped part of
 # the way, and it goes on
-if [ ! -e "/QSYS.LIB/$lib.LIB/KEEL.BNDDIR" ]; then
+if [ ! -e "/QSYS.LIB/$lib.LIB/QSQJRN.JRN" ]; then
   [ -n "$name" ] || quit 'Give the company a name: sh company.sh LIBRARY "Company name"'
-  [ -z "$(ls "/QSYS.LIB/$lib.LIB")" ] || quit "Library $lib isn't empty. Keel leaves it alone."
+  [ "$lib" = "$main" ] || [ -z "$(ls "/QSYS.LIB/$lib.LIB")" ] || quit "Library $lib isn't empty. Keel leaves it alone."
   cl "CRTJRNRCV JRNRCV($lib/KLRCV0001) THRESHOLD(20000) TEXT('Keel: journal receiver')"
   cl "CRTJRN JRN($lib/QSQJRN) JRNRCV($lib/KLRCV0001) MNGRCV(*SYSTEM) DLTRCV(*YES) TEXT('Keel: journal')"
-  cl "CRTBNDDIR BNDDIR($lib/KEEL) TEXT('Keel: service programs')"
 fi
 
-# Nobody can go into it before it's finished
+# Nobody can choose it before it's finished
 statements <<END
 MERGE INTO $main.KLCOMP C USING (VALUES ('$lib')) AS N (LIBRARY) ON C.LIBRARY = N.LIBRARY
  WHEN NOT MATCHED THEN INSERT (LIBRARY, ACTIVE) VALUES (N.LIBRARY, 'N');
 END
 
-KEEL_LIB=$lib KEEL_MAIN=$main sh "$here/build.sh" || exit 1
-
-# Its programs must use only its own service programs, and so its own tables
-statements <<END
-BEGIN
-  IF EXISTS (SELECT 1 FROM QSYS2.BOUND_SRVPGM_INFO WHERE PROGRAM_LIBRARY = '$lib'
-              AND BOUND_SERVICE_PROGRAM LIKE 'KL%' AND BOUND_SERVICE_PROGRAM_LIBRARY <> '$lib') THEN
-    UPDATE $main.KLCOMP SET ACTIVE = 'N' WHERE LIBRARY = '$lib';
-    SIGNAL SQLSTATE '75001' SET MESSAGE_TEXT = 'Some programs are bound to another library. The company was not opened.';
-  END IF;
-END;
-END
+# klrole, klarch, klset, klcred and klunit also add columns to older tables, once
+tables klcust   KLCUST
+tables kluser   KLUSER
+tables klacct   KLLINE
+tables klweb    KLSESS
+tables klfav    KLFAV
+tables klitem   KLMOVE
+tables klorder  KLSHIPLN
+tables klinv    KLPAY
+tables klwork   KLWORKPT
+tables klpur    KLVPAY
+tables klrole   KLFIRST
+tables klarch   KLORDERX1
+tables klset    KLSETACX1
+tables klcred   KLCREDX1
+tables klnote   KLLOGX1
+tables klunit   KLITUNITX1
+# Each time, as these only put in place what belongs there: views, and the
+# list of rights
+script klrights
+script klnotev
+script klunitv
 
 statements <<END
 UPDATE $lib.KLSET SET NAME = '$name' WHERE NAME = '' AND '$name' <> '';
-UPDATE $main.KLCOMP SET ACTIVE = 'Y' WHERE LIBRARY = '$lib';
+UPDATE $main.KLCOMP SET ACTIVE = 'Y', NAME = COALESCE((SELECT NAME FROM $lib.KLSET), '') WHERE LIBRARY = '$lib';
 END
-KEEL_LIB=$lib KEEL_MAIN=$main sh "$here/build.sh" klenter || exit 1
 rm -f "$log"
 echo "$lib is ready."

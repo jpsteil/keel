@@ -6,14 +6,11 @@ ctl-opt nomain option(*srcstmt: *nodebugio);
 /copy QRPGLESRC,KLUSER_H
 /copy QRPGLESRC,KLSET_H
 
-dcl-ds pgm psds qualified;
-  library char(10) pos(81);
-end-ds;
-
 dcl-ds cfg likeds(settings_t);
 dcl-ds sac likeds(setacct_t);
 
-exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *none, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc set_get export;
@@ -35,7 +32,7 @@ dcl-proc set_get export;
   elseif sqlcode < 0;
     return sqlProblem('read the settings');
   endif;
-  cfg.library = %trimr(pgm.library);
+  cfg.library = user_library();
   settings = cfg;
   return fine();
 end-proc;
@@ -103,7 +100,7 @@ dcl-proc set_save export;
     return sqlProblem('save the settings');
   endif;
   // The list of companies has a copy of the name
-  library = %trimr(pgm.library);
+  library = user_library();
   exec sql update klcomp set name = :cfg.name where library = :library;
   if sqlcode < 0;
     return sqlProblem('save the company''s name');

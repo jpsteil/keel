@@ -33,9 +33,8 @@ CREATE TABLE KLROLERT (
   PRIMARY KEY (ROLEID, CODE)
 );
 
--- RESTRICT, as KLUSER may be in another library, with another journal
 CREATE TABLE KLUSERRL (
-  USERID    INTEGER     NOT NULL REFERENCES &MAIN.KLUSER (ID) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  USERID    INTEGER     NOT NULL REFERENCES KLUSER (ID) ON DELETE RESTRICT ON UPDATE RESTRICT,
   ROLEID    INTEGER     NOT NULL REFERENCES KLROLE (ID) ON DELETE RESTRICT,
   PRIMARY KEY (USERID, ROLEID)
 );
@@ -114,11 +113,10 @@ INSERT INTO KLROLERT (ROLEID, CODE)
   ) AS X (NAME, CODE) JOIN KLROLE R ON R.NAME = X.NAME;
 
 -- Someone's roles before there were any of these. KLUSER's own ROLE isn't
--- used any more. Only for the main company: in others, nobody has one yet
+-- used any more
 INSERT INTO KLUSERRL (USERID, ROLEID)
   SELECT U.ID, R.ID FROM KLUSER U
-    JOIN KLROLE R ON R.NAME = CASE U.ROLE WHEN 'A' THEN 'Administrator' WHEN 'U' THEN 'User' ELSE 'View only' END
-   WHERE '&LIB' = '&MAIN';
+    JOIN KLROLE R ON R.NAME = CASE U.ROLE WHEN 'A' THEN 'Administrator' WHEN 'U' THEN 'User' ELSE 'View only' END;
 
 -- Its one row says that Keel has had its first user, so nobody else can
 -- become the administrator by being first

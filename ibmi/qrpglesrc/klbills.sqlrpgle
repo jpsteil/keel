@@ -16,7 +16,8 @@ dcl-s wantAll char(1);
 dcl-s seeCost ind;
 dcl-s wantLive char(1);
 
-exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *chg, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc bill_get export;

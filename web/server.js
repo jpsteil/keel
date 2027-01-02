@@ -69,7 +69,7 @@ function cookieOf(req) {
 
 async function callerOf(req) {
   const [, token] = /^Bearer (\S+)$/i.exec(req.headers.authorization || '') || [];
-  const user = await auth.whoIs(token || cookieOf(req));
+  const user = await auth.whoIs(token || cookieOf(req), Boolean(token));
   // A token isn't taken from a cookie, nor a cookie's from the header
   return user && (user.kind === 'T') === Boolean(token) ? user : null;
 }
@@ -98,7 +98,7 @@ async function api(req, res, url) {
   const sent = req.method === 'GET' ? {} : await readBody(req);
   const out = await perform(route, user, wanted, Object.fromEntries(url.searchParams), sent);
 
-  if (route.cookie === 'start') {
+  if (route.cookie === 'start' || route.cookie === 'change') {
     return send(res, 200, {}, {
       'Set-Cookie': `${COOKIE}=${out.secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${auth.SESSION_HOURS * 3600}`,
     });

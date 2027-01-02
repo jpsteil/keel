@@ -27,7 +27,8 @@ dcl-ds after  likeds(field_t) dim(20);
 dcl-ds fld    likeds(field_t);
 dcl-s  beforeCount int(10) inz(0);
 
-exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *chg, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc maySee;

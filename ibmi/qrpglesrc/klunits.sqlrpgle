@@ -15,7 +15,8 @@ dcl-s wanted   varchar(40);
 dcl-s wantKind char(1);
 dcl-s wantLive char(1);
 
-exec sql set option commit = *chg, closqlcsr = *endactgrp, datfmt = *iso;
+exec sql set option commit = *chg, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc unit_get export;

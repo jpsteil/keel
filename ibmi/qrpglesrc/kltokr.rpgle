@@ -107,7 +107,6 @@ dcl-proc loadList;
     SOPT = '';
     SUSER = token.username;
     SNAME = token.name;
-    SCOMP = token.company;
     SUNTIL = %char(token.expires: *iso);
     write TKSFL;
   enddo;

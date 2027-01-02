@@ -14,8 +14,8 @@ dcl-ds what_t qualified template;
   own   ind;                  // it has CHANGEDBY, and no ARCHBY
 end-ds;
 
-exec sql set option commit = *none, closqlcsr = *endactgrp, datfmt = *iso,
-                    dyndftcol = *yes;
+exec sql set option commit = *none, closqlcsr = *endactgrp, naming = *sys,
+                    datfmt = *iso;
 
 // ---------------------------------------------------------------
 dcl-proc whatIs;

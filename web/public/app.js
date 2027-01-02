@@ -457,9 +457,8 @@ recordPage('users', {
     { name: 'ibmiuser', label: 'IBM i user', max: 10, hint: 'Lets them use the 5250 screens' }, ACTIVE_FIELD,
     { name: 'roles', label: 'Roles', type: 'ticks', hint: 'What they allow adds up.', options: (await get('/roles')).filter((r) => r.active === 'Y').map((r) => ({ value: r.id, label: r.name, about: r.about })) }],
   extra: (u) => ({
-    note: !me.company.main && 'Only the roles can be changed here, and they count only in this company. The rest is changed in the main company.',
     ribbon: u.active === 'N' && ['Not active'],
-    actions: me.company.main && u.active === 'Y' && act('Make a web password code', async () => {
+    actions: u.active === 'Y' && act('Make a web password code', async () => {
       try {
         const { code } = await post(`/users/${u.id}/code`);
         const box = dialog(`Code for ${u.username}`, {
@@ -535,7 +534,7 @@ pages.account = async () => {
       [['Password', 'To change it, ask an administrator for a code, then use it on the sign-in page.']]],
     actions: tokenMaker(true),
     tabs: [['Tokens for programs', [
-    table(tokens, [['For', 'name', 'wide'], ...(me.companies.length > 1 ? [['Company', 'company', 'wide']] : []), ['Made', 'created'], ['Works until', 'expires'], ['', (t) => h('button', {
+    table(tokens, [['For', 'name', 'wide'], ['Made', 'created'], ['Works until', 'expires'], ['', (t) => h('button', {
       type: 'button', onclick: async () => { try { await call('DELETE', `/tokens/${t.id}`); say(`The token for ${t.name} no longer works.`); render(); } catch (error) { oops(error); } },
     }, 'Take back')]], { empty: 'You have none.' }),
     h('p', { class: 'muted' }, 'What programs can do is described at ', h('a', { href: '/api/openapi.json' }, '/api/openapi.json'), `. AI tools connect to ${location.origin}/mcp, with a token.`)]]],
@@ -546,8 +545,8 @@ pages.account = async () => {
 pages['all-tokens'] = async () => {
   const tokens = await get('/tokens/all');
   show('Tokens for programs', tokenMaker(true),
-    h('p', { class: 'muted' }, `Who has let a program or AI tool into ${me.company.main ? 'Keel' : 'this company'}. Each can do what its user can. A token you make here is your own.`),
-    table(tokens, [['User', 'username'], ['For', 'name', 'wide'], ['Company', 'company', 'wide'], ['Made', 'created'], ['Works until', 'expires'],
+    h('p', { class: 'muted' }, `Who has let a program or AI tool into ${me.companies.length > 1 ? 'this company' : 'Keel'}. Each can do what its user can. A token you make here is your own.`),
+    table(tokens, [['User', 'username'], ['For', 'name', 'wide'], ['Made', 'created'], ['Works until', 'expires'],
       ['', (t) => act('Take back', () => ask(`Take back ${t.username}'s token?`, `${t.name}: it stops working at once, and can't be brought back.`, 'Take it back', `/tokens/${t.id}/end`,
         () => { say(`${t.username}'s token for ${t.name} no longer works.`); render(); }))]], { empty: 'Nobody has a token.' }));
 };

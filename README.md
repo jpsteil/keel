@@ -11,7 +11,7 @@ It all runs on IBM i, the web server too. The web page does everything through t
 
 ## Users and roles
 
-Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. The first person to run the `KEEL` command becomes the administrator. That works only there, and only once.
+Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. The first person to open a company with the `KEEL` command becomes its administrator. That works only there, and only once.
 
 What someone may do comes from their roles. A person can have several, and what they allow adds up. A role is a list of rights (table KLRIGHT), such as seeing, adding, changing and archiving for each kind of record, with more for things like shipping, taking payments and releasing credit holds. There are nine roles to start with, and an administrator can change them or make others: Administrator, User, View only, Sales, Purchasing, Purchasing manager, Warehouse, Production and Accounting. The administrator role always has every right.
 
@@ -21,17 +21,27 @@ Service program KLUSERS decides what each user may do, through the view KLMAY, a
 
 On the web, people sign in with their Keel user name and a web password of their own. An administrator makes a code for them (option 7 on the users screen, or a button on the web), and with it they set the password themselves. The code works once, within a day. Only scrambled forms (scrypt for passwords, SHA-256 for codes, sessions and tokens) are kept, in KLWEBPW and KLSESS. Five wrong tries lock the user for 15 minutes.
 
-## Companies
+## Companies and libraries
 
-Keel can keep several companies apart. Each has a library of its own, with its own tables, programs and journal, so its customers, stock and books never mix with another's. The first library is the main company's. It also holds what they share: the users, their web passwords, who is signed in, and the list of companies (table KLCOMP). Roles, and who has which, are each company's own.
+There is one set of programs, in a library of any name. Each company has a library of its own, also of any name, with all that is its own: customers, stock and books, and also its users, roles, web passwords and tokens. Nothing in a program says which library anything is in. The library list decides whose data is used: the first library in it that has a company is the one.
 
-The main company's administrators may go into every company and do everything there. Others may go into the companies where they have a role. With more than one, `KEEL` on a 5250 screen asks which, and F9 on the menu changes it. The web page has a list at the top of the menu. A token is for the company it was made in. Users are added and changed, and web password codes made, only in the main company. An administrator of another company can only give out roles there.
+`KEEL` on a 5250 screen asks which company, if there is more than one, and F9 on the menu goes to another. It makes the company's library the job's current library, and puts back the one there was when you leave. If a company's library is in your library list already, `KEEL` opens that one without asking.
+
+The list of companies is table KLCOMP, in the library with the programs. Only the company's library is in it, and its name. It says nothing about who may go in: that is up to each company, which looks the user up in its own. Someone who works in two companies is a user in both.
+
+On the web page, signing in tries every company, and lets you into those where your password is right. With more than one there is a list at the top of the menu. A token is for one company only.
 
 To add one, make an empty library, then in the build folder on IBM i:
 
     sh company.sh OTHERLIB "Company name"
 
-It takes about 70 MB. After each new version of Keel, build the main company first, then run `sh company.sh OTHERLIB` for each of the others. Nothing in their tables is replaced. The company isn't opened if any of its programs are bound to another library's.
+After each new version of Keel, run `sh build.sh` once, and then `sh company.sh` for each company's library. It adds what is new, and nothing in the tables is replaced.
+
+To move Keel or a company to another library or system, save and restore it under any name. If a company's library has a new name, change it in the list:
+
+    UPDATE KEEL.KLCOMP SET LIBRARY = 'NEWLIB' WHERE LIBRARY = 'OLDLIB'
+
+The 5250 screens then work at once. For the web page, if the programs' library has a new name, run `sh build.sh KLAPI` there first: its SQL procedure still names the old one.
 
 ## Archiving
 
@@ -47,7 +57,7 @@ On the web page notes are under each form, and typing @ chooses who to tell. On 
 
 ## Company settings
 
-Service program KLSETS (screen KLSETR, and a page on the web) keeps the company's name and address, how many days invoices are due in, what new customers and vendors start with, and the accounts Keel posts to by itself. The library is shown but set in `keel.env`. AI tools can look at these but not change them.
+Service program KLSETS (screen KLSETR, and a page on the web) keeps the company's name and address, how many days invoices are due in, what new customers and vendors start with, and the accounts Keel posts to by itself. The company's library is shown, but can't be changed there. AI tools can look at these but not change them.
 
 ## Accounting
 
@@ -103,13 +113,13 @@ The page opens on its apps: Sales, Purchasing, Inventory, Manufacturing, Account
 - Click a heading to sort. Tick rows to archive or export them.
 - A form has its actions and status at the top, buttons for what goes with it, and tabs. A list in a tab with more than ten lines shows ten at a time, with its own search box. Change it in place: Save and Discard come up when something is changed.
 
-Settings are environment variables, or lines in a file `keel.env` in the same folder: KEEL_LIB (Keel's library, KEEL if left out), KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
+Settings are environment variables, or lines in a file `keel.env` in the same folder: KEEL_LIB (the library with Keel's programs, KEEL if left out), KEEL_PORT, KEEL_HOST (the address to listen on) and KEEL_NAMES (other host names to answer to, with commas between). Before letting it listen on anything but 127.0.0.1, put a web server with HTTPS in front of it.
 
 The API is described at http://127.0.0.1:8410/api/openapi.json. A program signs in with a token, made on the web page under your name, and can do what you can:
 
     curl -H "Authorization: Bearer $KEEL_TOKEN" http://127.0.0.1:8410/api/customers
 
-Administrators can see who has a token, and take one back, on the web page and on a 5250 screen (KLTOKR). In the main company they see every company's tokens, and in another one only those for that company. Tokens are made on the web page only.
+Administrators can see who has a token, and take one back, on the web page and on a 5250 screen (KLTOKR). They see those for their own company. Tokens are made on the web page only.
 
 ## MCP, for AI tools
 
@@ -121,21 +131,26 @@ The tool works as you, with your roles: it is offered only what you may do, and 
 
 ## 5250
 
-On a 5250 screen: `KEEL`, or `YOURLIB/KEEL` if its library isn't in your library list. The command puts it there while Keel is open.
+The library with the programs must be in your library list. Then it is `KEEL`:
+
+    ADDLIBLE LIB(KEEL)
+    KEEL
 
 ## Source
 
 - `ibmi/`: the RPG, screen and binder source.
 - `sql/`: the tables and procedures.
 - `web/`: the web server, REST API and MCP server, with the page itself in `web/public/`. There, `views.js` describes the apps, menus and lists, `notes.js` has the notes and the bell, and `web/lists.js` does the searching.
-- `load.sh` and `build.sh`: put the source into members and build it on IBM i.
-- `company.sh`: add another company.
+- `load.sh` and `build.sh`: put the source into members and build the programs on IBM i.
+- `company.sh`: add a company, or bring its tables up to date. `common.sh` is what it and `build.sh` share.
 
 ## Build on IBM i
 
-Keel goes in a library called KEEL. To use another, put `KEEL_LIB=MYLIB` in a file `keel.env` next to `build.sh`, and in the web server's folder too. No source names the library.
+The programs go in a library called KEEL. To use another, put `KEEL_LIB=MYLIB` in a file `keel.env` next to `build.sh`, and in the web server's folder too. No source names a library.
 
-Copy `build.sh`, `load.sh`, `company.sh`, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure. It makes tables that are missing, but never changes or deletes one. The journal has to be there first (see `sql/klacct.sql`), and so does binding directory KEEL. Then run `KEEL` yourself, before anyone else does, to become the administrator.
+Copy the `.sh` files, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure.
+
+Then add the first company with `company.sh`, as above. It can have a library of its own, or be in the one with the programs. It makes tables that are missing, but never changes or deletes one. Then run `KEEL` yourself, before anyone else does, to become its administrator.
 
 ## Test
 
@@ -143,4 +158,4 @@ On IBM i, in the web folder:
 
     KEEL_LIB=MYLIB node test/live.js
 
-This tries the whole API and MCP server against the real tables and programs, on port 8411. If there is a second company, it also checks that the two stay apart. It removes the users and roles it makes, and puts the settings back, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.
+This tries the whole API and MCP server against the real tables and programs, on port 8411. It works in the first company in the list. If there is a second one, it also checks that the two stay apart. It removes the users and roles it makes, and puts the settings back, but its orders, invoices, bills and entries stay, with "API TEST" as their reference.

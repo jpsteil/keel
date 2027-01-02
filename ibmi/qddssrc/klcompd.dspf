@@ -7,6 +7,7 @@
      A          R COSFL                     SFL
      A            COPT           1A  B  7  4DSPATR(UL)
      A            CNAME         40A  O  7  8
+     A            CLIB          10A  O  7 50
      A          R COCTL                     SFLCTL(COSFL)
      A                                      SFLSIZ(0013)
      A                                      SFLPAG(0012)
@@ -23,6 +24,8 @@
      A                                  6  3'Opt'
      A                                      COLOR(WHT)
      A                                  6  8'Company'
+     A                                      COLOR(WHT)
+     A                                  6 50'Library'
      A                                      COLOR(WHT)
      A          R COFOOT
      A                                 22  3'F3=Exit   F12=Cancel'

@@ -142,19 +142,19 @@ function archivable(path, what, kind, right, get, hide = {}) {
 // ---- Signing in -------------------------------------------------
 
 const DEFAULTS = 'NAME, INVDAYS, TAXRATE, TERMS';
-// Searches they saved in this company. The main library has them all
-const searchesOf = async (user) => (await db.within(db.LIBRARY, () => read(
-  'SELECT ID, LISTNAME AS LIST, NAME, QUERY, ATOPEN FROM KLFAV WHERE USERID = ? AND COMPID = ? ORDER BY LISTNAME, UPPER(NAME)', [user.id, user.company.id])))
+// Searches they saved in this company
+const searchesOf = async (user) => (await read(
+  'SELECT ID, LISTNAME AS LIST, NAME, QUERY, ATOPEN FROM KLFAV WHERE USERID = ? ORDER BY LISTNAME, UPPER(NAME)', [user.id]))
   .map(({ atopen, ...one }) => ({ ...one, main: atopen === 'Y' }));
 
 const person = async (user) => ({
   id: user.id, username: user.username, name: user.name, roles: user.roles, rights: [...user.rights],
   company: {
     ...(await read(`SELECT ${DEFAULTS}${user.rights.has('money.credit') ? ', CREDITLIM' : ''} FROM KLSET`))[0],
-    id: user.company.id, main: user.company.main,
+    id: user.company.id,
   },
   // A token is for one company only
-  ...(user.kind === 'S' && { companies: await auth.companiesOf(user.id), searches: await searchesOf(user) }),
+  ...(user.kind === 'S' && { companies: (await auth.companiesOf(user)).map(({ id, name }) => ({ id, name })), searches: await searchesOf(user) }),
 });
 
 route('POST', '/session', 'Sign in on the web page', {
@@ -169,29 +169,22 @@ route('POST', '/password', 'Set a web password with a one-time code from an admi
 route('GET', '/session', 'Who you are, and what you may do', { needs: ANYONE }, async ({ user }) => ({ ...await person(user), today: await today() }));
 
 route('PUT', '/session', 'Go to another company', {
-  needs: ANYONE, browser: true, body: { company: number(9, 0, { required: true, about: 'Its id, from /session' }) },
-}, async ({ user, body }) => {
-  await auth.enter(user, body.company);
-  return {};
-});
+  needs: ANYONE, browser: true, cookie: 'change', body: { company: number(9, 0, { required: true, about: 'Its id, from /session' }) },
+}, async ({ user, body }) => ({ secret: await auth.enter(user, body.company) }));
 
 route('DELETE', '/session', 'Sign out', { needs: ANYONE, browser: true, cookie: 'end' }, async ({ user }) => {
   await auth.signOut(user);
   return {};
 });
 
-route('GET', '/tokens', 'Your tokens for programs', { needs: ANYONE, browser: true }, async ({ user }) => read(
-  `SELECT S.ID, S.NAME, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS COMPANY, CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
-     FROM KLSESS S JOIN KLCOMP C ON C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y')
+route('GET', '/tokens', 'Your tokens for programs, in this company', { needs: ANYONE, browser: true }, async ({ user }) => read(
+  `SELECT S.ID, S.NAME, CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
+     FROM KLSESS S
     WHERE S.USERID = ? AND S.KIND = 'T' ORDER BY S.ID`, [user.id]));
 
 route('POST', '/tokens', 'Make a token for a program, for one company. It is shown once, and lasts 180 days', {
   needs: 'tokens.make', browser: true, body: { name: text(40, { required: true }), company: number(9, 0, { about: 'Its id, from /session. The one you are in if left out' }) }, made: true,
-}, async ({ user, body }) => {
-  const company = body.company || user.company.id;
-  if (company !== user.company.id) await auth.mustMakeTokens(user, company);
-  return { token: await auth.startSession(user.id, 'T', body.name, '180 DAYS', company) };
-});
+}, async ({ user, body }) => ({ token: await auth.makeToken(user, body.name, body.company || user.company.id) }));
 
 route('DELETE', '/tokens/:id', 'Take back a token', { needs: ANYONE, browser: true }, async ({ user, params }) => {
   const gone = await db.change(
@@ -200,14 +193,12 @@ route('DELETE', '/tokens/:id', 'Take back a token', { needs: ANYONE, browser: tr
   return {};
 });
 
-// Everyone's, for an administrator: in the main company every company's, and
-// in another one only those for that company. KLUSERS has the same rule
-route('GET', '/tokens/all', 'Everyone\'s tokens that still work', { needs: 'admin', browser: true }, async ({ user }) => read(
-  `SELECT S.ID, U.USERNAME, S.NAME, COALESCE(NULLIF(C.NAME, ''), CASE C.ISMAIN WHEN 'Y' THEN 'Main company' ELSE C.LIBRARY END) AS COMPANY,
+// Everyone's in this company, for an administrator
+route('GET', '/tokens/all', 'Everyone\'s tokens that still work, in this company', { needs: 'admin', browser: true }, async () => read(
+  `SELECT S.ID, U.USERNAME, S.NAME,
           CHAR(DATE(S.CREATED), ISO) AS CREATED, CHAR(DATE(S.EXPIRES), ISO) AS EXPIRES
      FROM KLSESS S JOIN KLUSER U ON U.ID = S.USERID
-     JOIN KLCOMP C ON C.ID = S.COMPID OR (S.COMPID IS NULL AND C.ISMAIN = 'Y')
-    WHERE S.KIND = 'T' AND S.EXPIRES > CURRENT TIMESTAMP ${user.company.main ? '' : `AND C.ID = ${Number(user.company.id)}`}
+    WHERE S.KIND = 'T' AND S.EXPIRES > CURRENT TIMESTAMP
     ORDER BY U.USERNAME, S.ID`));
 
 route('POST', '/tokens/:id/end', 'Take back anyone\'s token. It stops working at once', { needs: 'admin', browser: true }, async ({ user, params }) => {
@@ -921,18 +912,16 @@ route('POST', '/searches', 'Save a search of a list, for yourself in this compan
     main: text(1, { of: ['Y', 'N'], default: 'N', about: 'Y to use it when the list opens' }),
   },
 }, async ({ user, body }) => {
-  await db.within(db.LIBRARY, async () => {
-    const which = [user.id, user.company.id, body.list];
-    const mine = await read('SELECT NAME FROM KLFAV WHERE USERID = ? AND COMPID = ? AND LISTNAME = ?', which);
-    if (mine.length >= 50 && !mine.some((one) => one.name === body.name)) throw new Problem(422, 'You have 50 already. Remove one first.', 'name');
-    if (body.main === 'Y') await db.change("UPDATE KLFAV SET ATOPEN = 'N' WHERE USERID = ? AND COMPID = ? AND LISTNAME = ?", which);
-    await db.change('DELETE FROM KLFAV WHERE USERID = ? AND COMPID = ? AND LISTNAME = ? AND NAME = ?', [...which, body.name]);
-    await db.change('INSERT INTO KLFAV (USERID, COMPID, LISTNAME, NAME, QUERY, ATOPEN) VALUES (?, ?, ?, ?, ?, ?)', [...which, body.name, body.query, body.main]);
-  });
+  const which = [user.id, body.list];
+  const mine = await read('SELECT NAME FROM KLFAV WHERE USERID = ? AND LISTNAME = ?', which);
+  if (mine.length >= 50 && !mine.some((one) => one.name === body.name)) throw new Problem(422, 'You have 50 already. Remove one first.', 'name');
+  if (body.main === 'Y') await db.change("UPDATE KLFAV SET ATOPEN = 'N' WHERE USERID = ? AND LISTNAME = ?", which);
+  await db.change('DELETE FROM KLFAV WHERE USERID = ? AND LISTNAME = ? AND NAME = ?', [...which, body.name]);
+  await db.change('INSERT INTO KLFAV (USERID, LISTNAME, NAME, QUERY, ATOPEN) VALUES (?, ?, ?, ?, ?)', [...which, body.name, body.query, body.main]);
   return searchesOf(user);
 });
 route('DELETE', '/searches/:id', 'Remove a search you saved', { needs: ANYONE, browser: true }, async ({ user, params }) => {
-  await db.within(db.LIBRARY, () => db.change('DELETE FROM KLFAV WHERE ID = ? AND USERID = ? AND COMPID = ?', [+params.id, user.id, user.company.id]));
+  await db.change('DELETE FROM KLFAV WHERE ID = ? AND USERID = ?', [+params.id, user.id]);
   return searchesOf(user);
 });
 
@@ -991,9 +980,9 @@ route('GET', '/people', 'Who can be told about a kind of record', {
   return read(`SELECT U.USERNAME, U.NAME FROM KLUSER U JOIN KLMAY M ON M.USERID = U.ID AND M.CODE = ? WHERE U.ACTIVE = 'Y' ORDER BY UPPER(U.NAME), U.ID LIMIT ${MOST}`, [`${query.about}.see`]);
 });
 
-const unread = async (user) => Number((await db.query("SELECT COUNT(*) AS N FROM KLINBOX WHERE USERID = ? AND SEEN = 'N'", [user.id]))[0].n);
+const unread = async (userId) => Number((await db.query("SELECT COUNT(*) AS N FROM KLINBOX WHERE USERID = ? AND SEEN = 'N'", [userId]))[0].n);
 route('GET', '/inbox', 'Notes you were told about, newest first, and how many are new', { needs: ANYONE, query: { all: 'Y for those you have seen too' } }, async ({ user, query }) => ({
-  count: await unread(user),
+  count: await unread(user.id),
   rows: (await read(
     `SELECT I.ID, I.KIND, I.RECID, I.NAME, CHAR(I.WROTE) AS AT, I.BODY AS TEXT, I.SEEN,
             COALESCE((SELECT T.TITLE FROM KLTITLE T WHERE T.KIND = I.KIND AND T.RECID = I.RECID), '') AS TITLE
@@ -1002,19 +991,19 @@ route('GET', '/inbox', 'Notes you were told about, newest first, and how many ar
 }));
 // For the bell. In a browser it also says which other companies have some
 route('GET', '/inbox/count', 'How many notes you were told about and have not seen', { needs: ANYONE }, async ({ user }) => {
-  const count = await unread(user);
+  const count = await unread(user.id);
   if (user.kind !== 'S') return { count };
   const others = [];
-  for (const one of await auth.companiesOf(user.id, true)) {
+  for (const one of await auth.companiesOf(user)) {
     if (one.id === user.company.id) continue;
-    const there = await db.within(one.library, () => unread(user));
+    const there = await db.within(one.library, () => unread(one.userId));
     if (there) others.push({ id: one.id, name: one.name, count: there });
   }
   return { count, others };
 });
 route('POST', '/inbox/seen', 'Mark one of them as seen, or all of them', { needs: ANYONE, body: { id: number(9, 0, { about: 'The note. All of them if left out' }) } }, async ({ user, body }) => {
   await change(user, 'note.seen', { id: body.id });
-  return { count: await unread(user) };
+  return { count: await unread(user.id) };
 });
 
 // ---- What there is, as OpenAPI ----------------------------------
