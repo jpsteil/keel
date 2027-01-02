@@ -4,14 +4,16 @@
 # keel.env next to this one.
 #   sh build.sh            everything
 #   sh build.sh KLITEMS KLITEMD KLITEMR    only these
-# There is one set of them for all companies. company.sh makes the tables of a
-# company, in that one's library.
+# There is one set of them for all companies. Program KLSETUP makes the tables
+# of a company, in that one's library: KEEL calls it, and so does company.sh.
 # It stops at the first failure and shows the end of the log.
 
 here=$(cd "$(dirname "$0")" && pwd)
 asked=$KEEL_LIB
 [ -f "$here/keel.env" ] && . "$here/keel.env"
 lib=${asked:-${KEEL_LIB:-KEEL}}
+# The oldest release that savf.sh is to save for, such as V7R4M0
+rls=${KEEL_RLS:-*CURRENT}
 main=$lib
 log=$here/build.log
 only=" $* "
@@ -32,8 +34,8 @@ service() {
   bound=
   for s in $4; do bound="$bound (*LIBL/$s)"; done
   [ -n "$bound" ] && bound="BNDSRVPGM($bound)"
-  run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) OPTION(*SYS) COMMIT($2) DBGVIEW(*SOURCE) REPLACE(*YES)"
-  run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($lib/QCLSRC) SRCMBR($1) $bound ACTGRP(${5:-*CALLER}) TEXT('$3')"
+  run "module $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*MODULE) OPTION(*SYS) COMMIT($2) DBGVIEW(*SOURCE) TGTRLS($rls) REPLACE(*YES)"
+  run "service program $1" "CRTSRVPGM SRVPGM($lib/$1) MODULE($lib/$1) EXPORT(*SRCFILE) SRCFILE($lib/QCLSRC) SRCMBR($1) $bound ACTGRP(${5:-*CALLER}) TGTRLS($rls) TEXT('$3')"
   # Fails when it's listed already, which is fine
   system "ADDBNDDIRE BNDDIR($lib/KEEL) OBJ((*LIBL/$1 *SRVPGM))" > /dev/null 2>&1
 }
@@ -45,7 +47,13 @@ screen() {
 
 program() {
   wanted "$1" || return 0
-  run "program $1" "CRTBNDRPG PGM($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) REPLACE(*YES) DBGVIEW(*SOURCE) TEXT('$2')"
+  run "program $1" "CRTBNDRPG PGM($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) REPLACE(*YES) DBGVIEW(*SOURCE) TGTRLS($rls) TEXT('$2')"
+}
+
+# A program with SQL in it
+sqlprogram() {
+  wanted "$1" || return 0
+  run "program $1" "CRTSQLRPGI OBJ($lib/$1) SRCFILE($lib/QRPGLESRC) SRCMBR($1) OBJTYPE(*PGM) OPTION(*SYS) COMMIT(*NONE) DBGVIEW(*SOURCE) TGTRLS($rls) REPLACE(*YES) TEXT('$2')"
 }
 
 if [ ! -e "/QSYS.LIB/$lib.LIB/KEEL.BNDDIR" ]; then
@@ -69,7 +77,7 @@ service KLPURS  *CHG  'Keel: purchase orders and receipts' "KLUNITS KLUSERS KLAC
 service KLBILLS *CHG  'Keel: vendor bills and payments' "KLUSERS KLACCTS KLSETS KLNOTES"
 service KLAPI   *CHG  'Keel: the way in for the web' "KLUNITS KLUSERS KLCUSTS KLACCTS KLITEMS KLORDRS KLINVS KLWORKS KLVENDS KLPURS KLBILLS KLARCHS KLSETS KLNOTES" KEELAPI
 wanted KLAPI && script klapi
-wanted KLCUSTS && script klcust_save
+wanted KLCUSTS && script klcustsv
 
 screen KLUSERD  'Keel: user screens'
 screen KLCUSTD  'Keel: customer screens'
@@ -98,6 +106,7 @@ screen KLNOTED  'Keel: notes screens'
 screen KLINBD   'Keel: notes for you screen'
 screen KLMENUD  'Keel: main menu'
 screen KLCOMPD  'Keel: company screen'
+screen KLSETUPD 'Keel: first company screen'
 
 program KLUSERR  'Keel: user screens program'
 program KLCUSTR  'Keel: customer screens program'
@@ -127,9 +136,18 @@ program KLINBR   'Keel: notes for you'
 program KLPKLR   'Keel: print a picking list'
 program KLMENUR  'Keel: main menu program'
 program KLCOMPR  'Keel: choose a company'
+sqlprogram KLSETUP 'Keel: make what a company needs'
+program KEEL     'Keel: the way in'
 
 # The library must be in the library list to use it
-wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM(*LIBL/KLCOMPR) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) REPLACE(*YES) TEXT('Keel: open the main menu')"
+wanted KEEL && run "command KEEL" "CRTCMD CMD($lib/KEEL) PGM(*LIBL/KEEL) SRCFILE($lib/QCLSRC) SRCMBR(KEEL) REPLACE(*YES) TEXT('Keel: open the main menu')"
+
+# After a whole build, KEEL brings each company up to date as it is opened
+if [ "$only" = "  " ]; then
+  [ -e "/QSYS.LIB/$lib.LIB/KEELBUILD.DTAARA" ] ||
+    run "data area KEELBUILD" "CRTDTAARA DTAARA($lib/KEELBUILD) TYPE(*CHAR) LEN(30) TEXT('Keel: which build this is')"
+  run "build number" "CHGDTAARA DTAARA($lib/KEELBUILD *ALL) VALUE('$(date +%Y%m%d%H%M%S)')"
+fi
 
 rm -f "$log"
 echo "Done."

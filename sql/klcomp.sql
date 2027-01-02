@@ -1,5 +1,5 @@
 -- Keel: the companies to choose from.  This one is in the library with the
--- programs, and company.sh fills it.  Everything else about a company, its
+-- programs, and KLSETUP fills it.  Everything else about a company, its
 -- users too, is in the company's own library.
 -- After restoring a company under another name, change LIBRARY here.
 -- NAME is a copy of the name in that company's own settings.

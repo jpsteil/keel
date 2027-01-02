@@ -13,7 +13,7 @@ const { Problem } = require('./problem');
 
 const MODERN = ['2026-07-28'];
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
-const SERVER = { name: 'keel', title: 'Keel', version: '1.0.0' };
+const SERVER = { name: 'keel', title: 'Keel', version: '1.1.0' };
 const META = 'io.modelcontextprotocol/';
 const ROWS = 50;
 const MOST_ROWS = 200;

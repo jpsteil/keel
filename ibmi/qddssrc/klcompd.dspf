@@ -3,6 +3,7 @@
      A                                      INDARA
      A                                      CHGINPDFT(LC)
      A                                      CA03(03)
+     A                                      CA06(06)
      A                                      CA12(12)
      A          R COSFL                     SFL
      A            COPT           1A  B  7  4DSPATR(UL)
@@ -28,6 +29,7 @@
      A                                  6 50'Library'
      A                                      COLOR(WHT)
      A          R COFOOT
-     A                                 22  3'F3=Exit   F12=Cancel'
+     A                                 22  3'F3=Exit   F6=New company   F12=-
+     A                                      Cancel'
      A                                      COLOR(BLU)
      A            CMSG          76A  O 23  3COLOR(RED)

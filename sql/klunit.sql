@@ -103,5 +103,5 @@ INSERT INTO KLROLERT (ROLEID, CODE)
    CROSS JOIN (VALUES ('units.add'), ('units.change'), ('units.archive')) AS X (CODE)
    WHERE T.CODE = 'items.add';
 
--- build.sh looks for this last one
+-- KLSETUP looks for this last one
 CREATE INDEX KLITUNITX1 ON KLITUNIT (UNIT);

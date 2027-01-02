@@ -1,5 +1,7 @@
 **free
-// Keel: choose a company, then open its menu.  Start: command KEEL.
+// Keel: choose a company, then open its menu.  Program KEEL calls it.
+// If there is none yet, or one isn't ready for these programs, KLSETUP is
+// called first.
 // There is one set of programs.  Whose data they use is up to the library
 // list: the company's library is made the current one while its menu is open.
 ctl-opt dftactgrp(*no) actgrp('KEEL') option(*srcstmt: *nodebugio)
@@ -15,6 +17,13 @@ dcl-pr menu extpgm('KLMENUR');
   another ind;
 end-pr;
 
+// What a company needs and doesn't have yet
+dcl-pr setup extpgm('KLSETUP');
+  library char(10);
+  name    char(40) const;
+  message char(76);
+end-pr;
+
 // Where the programs are
 dcl-ds pgm psds qualified;
   library char(10) pos(81);
@@ -22,6 +31,7 @@ end-ds;
 
 dcl-ds ind len(99) qualified;
   exit   ind pos(3);
+  add    ind pos(6);
   cancel ind pos(12);
   sflDsp ind pos(31);
   sflClr ind pos(32);
@@ -34,12 +44,23 @@ dcl-s count  int(10);
 dcl-s rrn    int(10);
 dcl-s chosen int(10);
 dcl-s another ind;
+dcl-s newLib  char(10);
+dcl-s why     char(76);
 
 // A company that's in the library list already is the one they want.  The
 // programs can be in a company's library too, and that alone says nothing.
 // Without a list of companies, there is only the library list to go by
 user_leave();                     // in case the last time ended badly
 user_companies(companies: count);
+if count = 0 and user_library() = '';
+  newLib = '*NEW';
+  setup(newLib: '': why);
+  if newLib = '';
+    *inlr = *on;
+    return;
+  endif;
+  user_companies(companies: count);
+endif;
 if user_library() <> '' and (count < 2
                              or user_library() <> %trimr(pgm.library));
   openMenu('');
@@ -51,7 +72,7 @@ else;
     CMSG = 'There is no company in your library list. Add its library.';
   endif;
 endif;
-if another and (count > 1 or CMSG <> '');
+if another;
   choose();
 endif;
 
@@ -69,6 +90,15 @@ dcl-proc openMenu;
   end-pi;
 
   another = *on;
+  newLib = library;
+  if library = '';
+    newLib = user_library();
+  endif;
+  setup(newLib: '': why);
+  if why <> '';
+    CMSG = why;
+    return;
+  endif;
   result = user_enter(library);
   if not result.ok;
     CMSG = result.message;
@@ -88,6 +118,15 @@ dcl-proc choose;
     CMSG = '';
     if ind.exit or ind.cancel;
       leave;
+    endif;
+
+    if ind.add;
+      newLib = '*MORE';
+      setup(newLib: '': why);
+      if newLib <> '';
+        openMenu(%trimr(newLib));
+      endif;
+      iter;
     endif;
 
     chosen = 0;

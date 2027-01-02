@@ -13,7 +13,7 @@ dcl-f KLMENUD workstn extdesc('KLMENUD') extfile(*extdesc)
 /copy QRPGLESRC,KLNOTE_H
 
 dcl-pi *n;
-  another ind;                        // they want another company
+  another ind;                        // they want the list of companies
 end-pi;
 
 dcl-ds ind len(99) qualified;
@@ -23,7 +23,7 @@ dcl-ds ind len(99) qualified;
   badChoice ind pos(40);
   may       ind pos(51) dim(20);      // in the order of numbers, below
   unread    ind pos(71);              // there are notes for you
-  others    ind pos(78);              // there are other companies to go to
+  others    ind pos(78);              // there is a list of companies
   heading   ind pos(72) dim(6);       // a system with something in it
 end-ds;
 
@@ -117,7 +117,7 @@ dow *on;
   endif;
   // With others to go to, always say which this is
   user_companies(companies: count);
-  ind.others = (count > 1);
+  ind.others = (count > 0);
   if ind.others and MCOMP = '';
     MCOMP = user_library();
   endif;
@@ -128,8 +128,11 @@ dow *on;
   exfmt MENU;
   if ind.exit;
     leave;
-  elseif ind.cancel or ind.change;
+  elseif ind.change;
     another = *on;
+    leave;
+  elseif ind.cancel;
+    another = (count > 1);
     leave;
   endif;
 

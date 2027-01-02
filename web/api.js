@@ -1060,7 +1060,7 @@ function describe() {
   }
   return {
     openapi: '3.1.0',
-    info: { title: 'Keel', version: '1.0.0', description: 'Send a token from your account page as: Authorization: Bearer keel_...' },
+    info: { title: 'Keel', version: '1.1.0', description: 'Send a token from your account page as: Authorization: Bearer keel_...' },
     servers: [{ url: '/api' }],
     components: { securitySchemes: { token: { type: 'http', scheme: 'bearer' } } },
     security: [{ token: [] }],

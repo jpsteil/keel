@@ -9,6 +9,29 @@ The rules for each part are in an RPG service program on IBM i, with no screens 
 
 It all runs on IBM i, the web server too. The web page does everything through the REST API. The API reads tables directly, but every change goes through the service programs, as the Keel user who asked for it. The MCP server runs the API's own routes, so the same rules apply there.
 
+## Install from a save file
+
+Each [release](https://github.com/jpsteil/keel/releases) has a file `keel.savf` with the programs and what they need to set up a company. No compiler is needed. It is for IBM i 7.4 or later.
+
+Copy it to your home folder on IBM i in binary, for example with `scp keel.savf YOUR_USER@YOUR_SYSTEM:`. Then on a 5250 command line:
+
+    CRTLIB LIB(KEEL)
+    CPYFRMSTMF FROMSTMF('keel.savf') TOMBR('/QSYS.LIB/KEEL.LIB/KEELSAVF.FILE') MBROPT(*REPLACE)
+    RSTOBJ OBJ(*ALL) SAVLIB(JSTEIL1) DEV(*SAVF) SAVF(KEEL/KEELSAVF) MBROPT(*ALL) ALWOBJDIF(*ALL) RSTLIB(KEEL)
+    CALL KEEL/KEEL
+
+JSTEIL1 is the library it was saved from, and stays as it is. KEEL can be any name. RSTOBJ needs authority that programmers often don't have, so an administrator may have to do that step. `DLTF KEEL/KEELSAVF` afterwards frees its space.
+
+When there is no company yet, `KEEL` asks for a name and a library, makes what is missing there, and opens the menu with you as the administrator. The library can be the one with the programs, or an empty one, which F6 makes if you may.
+
+For a new version, restore over the old one in the same way, without CRTLIB, while nobody has Keel open and its web server is stopped. The next time someone opens a company, `KEEL` brings its tables up to date first. Whoever does that needs authority to change the tables. Data is never replaced.
+
+Keel doesn't give other IBM i users authority to its programs and tables. On a system where new objects are closed to the public, do that yourself before others use the 5250 screens.
+
+The web page isn't in the save file: copy `web/` from the release's source and see "Web page and REST API".
+
+To make a save file of your own, run `sh savf.sh` where Keel is built. It says which library it was saved from, to put in SAVLIB. For an older release of IBM i than that system's, put `KEEL_RLS=V7R4M0` in `keel.env` and build everything first.
+
 ## Users and roles
 
 Everyone who uses Keel needs a Keel user (table KLUSER), managed from the menu by an administrator. On the 5250 screens it is found from the IBM i user. The first person to open a company with the `KEEL` command becomes its administrator. That works only there, and only once.
@@ -25,23 +48,25 @@ On the web, people sign in with their Keel user name and a web password of their
 
 There is one set of programs, in a library of any name. Each company has a library of its own, also of any name, with all that is its own: customers, stock and books, and also its users, roles, web passwords and tokens. Nothing in a program says which library anything is in. The library list decides whose data is used: the first library in it that has a company is the one.
 
-`KEEL` on a 5250 screen asks which company, if there is more than one, and F9 on the menu goes to another. It makes the company's library the job's current library, and puts back the one there was when you leave. If a company's library is in your library list already, `KEEL` opens that one without asking.
+`KEEL` on a 5250 screen asks which company, if there is more than one, and F9 on the menu goes to the list of them. It makes the company's library the job's current library, and puts back the one there was when you leave. If a company's library is in your library list already, `KEEL` opens that one without asking.
 
 The list of companies is table KLCOMP, in the library with the programs. Only the company's library is in it, and its name. It says nothing about who may go in: that is up to each company, which looks the user up in its own. Someone who works in two companies is a user in both.
 
 On the web page, signing in tries every company, and lets you into those where your password is right. With more than one there is a list at the top of the menu. A token is for one company only.
 
-To add one, make an empty library, then in the build folder on IBM i:
+`KEEL` asks for the first one. To add another, press F9 on the menu and then F6, and type its name and library. The library must be empty, and F6 makes it if you may. You become the new company's administrator. Anyone with the IBM i authority for it can add one.
+
+Without the screens, make an empty library, then in the build folder on IBM i:
 
     sh company.sh OTHERLIB "Company name"
 
-After each new version of Keel, run `sh build.sh` once, and then `sh company.sh` for each company's library. It adds what is new, and nothing in the tables is replaced.
+Program KLSETUP does the work for both. After a new version of Keel, `KEEL` calls it for each company as it is opened. If only the web page is used, run `sh company.sh` for each library instead. It adds what is new, and nothing in the tables is replaced.
 
 To move Keel or a company to another library or system, save and restore it under any name. If a company's library has a new name, change it in the list:
 
     UPDATE KEEL.KLCOMP SET LIBRARY = 'NEWLIB' WHERE LIBRARY = 'OLDLIB'
 
-The 5250 screens then work at once. For the web page, if the programs' library has a new name, run `sh build.sh KLAPI` there first: its SQL procedure still names the old one.
+The 5250 screens then work at once. For the web page, if the programs' library has a new name, open `KEEL` once first: it makes the SQL procedures again, which still name the old one.
 
 ## Archiving
 
@@ -136,21 +161,23 @@ The library with the programs must be in your library list. Then it is `KEEL`:
     ADDLIBLE LIB(KEEL)
     KEEL
 
+`CALL KEEL/KEEL` does the same without the library list.
+
 ## Source
 
 - `ibmi/`: the RPG, screen and binder source.
 - `sql/`: the tables and procedures.
 - `web/`: the web server, REST API and MCP server, with the page itself in `web/public/`. There, `views.js` describes the apps, menus and lists, `notes.js` has the notes and the bell, and `web/lists.js` does the searching.
 - `load.sh` and `build.sh`: put the source into members and build the programs on IBM i.
-- `company.sh`: add a company, or bring its tables up to date. `common.sh` is what it and `build.sh` share.
+- `company.sh`: add a company, or bring its tables up to date, without the 5250 screens. `savf.sh`: save Keel, to install it elsewhere. `common.sh` is what the scripts share.
 
 ## Build on IBM i
 
 The programs go in a library called KEEL. To use another, put `KEEL_LIB=MYLIB` in a file `keel.env` next to `build.sh`, and in the web server's folder too. No source names a library.
 
-Copy the `.sh` files, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure.
+Make the library, and copy the `.sh` files, `ibmi/` and `sql/` to a folder on IBM i. `sh load.sh` makes the source files if they aren't there, and puts the source into the members, replacing what is there. Then run `sh build.sh` there, or `sh build.sh KLITEMS KLITEMR` for only some parts. It stops at the first failure.
 
-Then add the first company with `company.sh`, as above. It can have a library of its own, or be in the one with the programs. It makes tables that are missing, but never changes or deletes one. Then run `KEEL` yourself, before anyone else does, to become its administrator.
+Then run `KEEL` yourself, before anyone else does: it asks for the first company, makes its tables, and you become its administrator.
 
 ## Test
 

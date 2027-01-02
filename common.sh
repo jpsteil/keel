@@ -1,4 +1,4 @@
-# What build.sh and company.sh share. Not to be run by itself.
+# What build.sh, company.sh and savf.sh share. Not to be run by itself.
 # lib is the library to work on, main the one with the programs and source.
 
 # in_library COMMAND: run it with lib as the current library, and the one with
